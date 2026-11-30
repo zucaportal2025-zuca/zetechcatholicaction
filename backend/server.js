@@ -7535,30 +7535,99 @@ app.post("/api/verify-email", async (req, res) => {
 app.post("/api/login", async (req, res) => {
   try {
     const { email, password } = req.body;
-    const normalizedEmail = email.toLowerCase();
 
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) return res.status(400).json({ error: "Invalid credentials" });
+    // 1. Validate email
+    if (!email || typeof email !== "string" || !email.trim()) {
+      return res.status(400).json({
+        success: false,
+        field: "email",
+        error: "Please enter your email address."
+      });
+    }
 
-    const match = await bcrypt.compare(password, user.password);
-    if (!match) return res.status(400).json({ error: "Invalid credentials" });
+    // 2. Validate password
+    if (typeof password !== "string" || !password) {
+      return res.status(400).json({
+        success: false,
+        field: "password",
+        error: "Please enter your password."
+      });
+    }
 
-    const token = jwt.sign({ userId: user.id, role: user.role }, JWT_SECRET, { expiresIn: "365d" });
+    // 3. Normalize email
+    const normalizedEmail = email.trim().toLowerCase();
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastActive: new Date() },
+    // 4. Find user
+    const user = await prisma.user.findUnique({
+      where: {
+        email: normalizedEmail
+      }
     });
 
-    // ✅ SEND RESPONSE IMMEDIATELY - User gets logged in right away
-    res.json({ token, user });
-    
-    // ✅ THEN do the slow admin notifications in the background
-    // Don't await this - let it happen after user already got their response
-    notifyAdminsOfLogin(user).catch(err => console.error("Admin notification failed:", err));
-    
+    // 5. Identify incorrect email
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        field: "email",
+        error: "This email address is not registered. Please check your email."
+      });
+    }
+
+    // 6. Verify password
+    const match = await bcrypt.compare(password, user.password);
+
+    // 7. Identify incorrect password
+    if (!match) {
+      return res.status(401).json({
+        success: false,
+        field: "password",
+        error: "The password you entered is incorrect. Please try again."
+      });
+    }
+
+    // 8. Generate authentication token
+    const token = jwt.sign(
+      {
+        userId: user.id,
+        role: user.role
+      },
+      JWT_SECRET,
+      {
+        expiresIn: "365d"
+      }
+    );
+
+    // 9. Update last active
+    await prisma.user.update({
+      where: {
+        id: user.id
+      },
+      data: {
+        lastActive: new Date()
+      }
+    });
+
+    // 10. Successful login response
+    res.json({
+      success: true,
+      token,
+      user
+    });
+
+    // 11. Notify admins in the background
+    notifyAdminsOfLogin(user).catch(err => {
+      console.error("Admin notification failed:", err);
+    });
+
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Login error:", err);
+
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        error: "Something went wrong while logging in. Please try again."
+      });
+    }
   }
 });
 
