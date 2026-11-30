@@ -1463,7 +1463,7 @@ app.get("/api/public/youtube-top", async (req, res) => {
     }
     
     const videoStats = await axios.get(
-      `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,snippet`
+      `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,snippet`
     );
     
     // Process all videos and sort by view count
@@ -1495,7 +1495,7 @@ app.get("/api/public/youtube-top", async (req, res) => {
     let channel = {};
     try {
       const channelResponse = await axios.get(
-        `https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`
+        `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
       );
       channel = channelResponse.data.items?.[0] || {};
     } catch (err) {
@@ -5511,7 +5511,7 @@ app.get("/api/admin/analytics/youtube", authenticate, requireAdmin, async (req, 
 
     // 1. Get channel statistics
     const channelResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`
+      `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
     );
     
     if (!channelResponse.data.items || channelResponse.data.items.length === 0) {
@@ -5535,7 +5535,7 @@ app.get("/api/admin/analytics/youtube", authenticate, requireAdmin, async (req, 
     let videoStatsResponse = { data: { items: [] } };
     if (videoIds) {
       videoStatsResponse = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails`
+        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails`
       );
     }
 
@@ -5956,7 +5956,7 @@ app.get("/api/admin/analytics/youtube/category/:category", authenticate, require
     
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
+`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
       );
     }
 
@@ -6057,7 +6057,7 @@ app.get("/api/admin/analytics/youtube/playlist/:playlistId/items", authenticate,
     
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
+`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
       );
     }
 
@@ -6111,7 +6111,7 @@ app.get("/api/admin/analytics/youtube/search", authenticate, requireAdmin, async
     
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
+`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
       );
     }
 
@@ -6154,7 +6154,7 @@ app.get("/api/admin/analytics/youtube/export", authenticate, requireAdmin, async
 
     // Fetch all data
     const channelResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`
+      `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
     );
     
     const videosResponse = await axios.get(
@@ -6166,7 +6166,7 @@ app.get("/api/admin/analytics/youtube/export", authenticate, requireAdmin, async
     
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails`
+        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails`
       );
     }
 
@@ -6517,13 +6517,13 @@ app.get("/api/youtube/latest", async (req, res) => {
     let videoStats = { data: { items: [] } };
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
+`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
       );
     }
     
     // Get channel info
     const channelResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`
+      `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
     );
     
     const channel = channelResponse.data.items?.[0] || {};
@@ -6658,7 +6658,7 @@ app.get("/api/youtube/search-any", async (req, res) => {
     let videoStats = { data: { items: [] } };
     if (videoIds) {
       videoStats = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
+`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
       );
     }
 
@@ -6672,6 +6672,12 @@ app.get("/api/youtube/search-any", async (req, res) => {
         channelId: video.snippet.channelId,
         thumbnail: video.snippet.thumbnails.medium?.url,
         publishedAt: video.snippet.publishedAt,
+        liveBroadcastContent: video.snippet.liveBroadcastContent || "none",
+        isLive: video.snippet.liveBroadcastContent === "live",
+        scheduledStartTime:
+          stats.contentDetails?.scheduledStartTime ||
+          stats.liveStreamingDetails?.scheduledStartTime ||
+          null,
         views: parseInt(stats.statistics?.viewCount || 0),
         likes: parseInt(stats.statistics?.likeCount || 0),
         comments: parseInt(stats.statistics?.commentCount || 0)
@@ -6789,15 +6795,16 @@ app.get("/api/youtube/related", async (req, res) => {
     let statsMap = {};
     if (ids) {
       const statsResponse = await axios.get(
-        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${ids}&part=statistics`
+        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${ids}&part=statistics,contentDetails,liveStreamingDetails`
       );
       (statsResponse.data.items || []).forEach((s) => {
-        statsMap[s.id] = s.statistics || {};
+        statsMap[s.id] = s;
       });
     }
 
     const videos = filtered.map((v) => {
       const st = statsMap[v.id.videoId] || {};
+      const stat = st.statistics || {};
       return {
         id: v.id.videoId,
         title: v.snippet.title,
@@ -6806,9 +6813,15 @@ app.get("/api/youtube/related", async (req, res) => {
         channelId: v.snippet.channelId,
         thumbnail: v.snippet.thumbnails.medium?.url,
         publishedAt: v.snippet.publishedAt,
-        views: parseInt(st.viewCount || 0),
-        likes: parseInt(st.likeCount || 0),
-        comments: parseInt(st.commentCount || 0),
+        liveBroadcastContent: v.snippet.liveBroadcastContent || "none",
+        isLive: v.snippet.liveBroadcastContent === "live",
+        scheduledStartTime:
+          st.contentDetails?.scheduledStartTime ||
+          st.liveStreamingDetails?.scheduledStartTime ||
+          null,
+        views: parseInt(stat.viewCount || 0),
+        likes: parseInt(stat.likeCount || 0),
+        comments: parseInt(stat.commentCount || 0),
       };
     }).slice(0, parseInt(maxResults));
 
@@ -15660,7 +15673,7 @@ if (hasKeyword(['find user', 'search user', 'find', 'get user', 'user details', 
         }
         
         const channelResponse = await axios.get(
-          `https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`
+          `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
         );
         
         const channelStats = channelResponse.data.items[0];

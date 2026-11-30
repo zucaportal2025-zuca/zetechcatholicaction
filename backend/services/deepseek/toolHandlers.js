@@ -812,7 +812,7 @@ case "mass_times": {
         
         try {
           const [channelRes, videosRes] = await Promise.all([
-            axios.get(`https://www.googleapis.com/youtube/v3/channels?part=statistics,snippet&id=${channelId}&key=${apiKey}`),
+            axios.get(`https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`),
             axios.get(`https://www.googleapis.com/youtube/v3/search?key=${apiKey}&channelId=${channelId}&part=snippet&order=date&maxResults=5&type=video`)
           ]);
           
