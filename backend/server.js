@@ -6625,9 +6625,10 @@ app.get("/api/youtube/video/:videoId", async (req, res) => {
 console.log("✅ YouTube notification routes loaded successfully!");
 
 // ================== PUBLIC YOUTUBE SEARCH - SEARCH ANYTHING ON YOUTUBE ==================
+// ================== PUBLIC YOUTUBE SEARCH - SEARCH ANYTHING ON YOUTUBE ==================
 app.get("/api/youtube/search-any", async (req, res) => {
   try {
-    const { q, maxResults = 20 } = req.query;
+    const { q, maxResults = 50, pageToken = '' } = req.query;
     const apiKey = process.env.YOUTUBE_API_KEY;
 
     if (!apiKey) {
@@ -6638,16 +6639,23 @@ app.get("/api/youtube/search-any", async (req, res) => {
       return res.status(400).json({ error: "Search query required" });
     }
 
-    console.log(`🔍 Searching entire YouTube: "${q}"`);
+    console.log(`🔍 Searching entire YouTube: "${q}" (max=${maxResults})`);
 
-    // Search ALL of YouTube (no channel filter)
-    const searchResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/search?key=${apiKey}&part=snippet&q=${encodeURIComponent(q)}&maxResults=${maxResults}&type=video`
-    );
+    // Build URL with optional pageToken for "load more"
+    const searchUrl =
+      `https://www.googleapis.com/youtube/v3/search?key=${apiKey}` +
+      `&part=snippet&q=${encodeURIComponent(q)}` +
+      `&maxResults=${maxResults}&type=video` +
+      (pageToken ? `&pageToken=${pageToken}` : '');
 
-    const videoIds = searchResponse.data.items.map(v => v.id.videoId).filter(id => id).join(',');
+    const searchResponse = await axios.get(searchUrl);
+
+    const videoIds = searchResponse.data.items
+      .map(v => v.id.videoId)
+      .filter(id => id)
+      .join(',');
+
     let videoStats = { data: { items: [] } };
-    
     if (videoIds) {
       videoStats = await axios.get(
         `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics`
@@ -6674,12 +6682,146 @@ app.get("/api/youtube/search-any", async (req, res) => {
       success: true,
       query: q,
       total: videos.length,
-      videos: videos
+      videos: videos,
+      nextPageToken: searchResponse.data.nextPageToken || null
     });
-    
+
   } catch (error) {
     console.error("Search error:", error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+const suggestCache = new Map();
+const SUGGEST_TTL = 10 * 60 * 1000;
+
+app.get("/api/youtube/suggest", async (req, res) => {
+  try {
+    const rawQ = (req.query.q || "").toString().trim();
+    const hl = (req.query.hl || "en").toString();
+    if (rawQ.length < 2) return res.json({ suggestions: [] });
+
+    const cacheKey = `${hl}:${rawQ.toLowerCase()}`;
+    const cached = suggestCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < SUGGEST_TTL) {
+      return res.json({ suggestions: cached.suggestions });
+    }
+
+    const url =
+      `https://suggestqueries.google.com/complete/search` +
+      `?client=youtube&ds=yt&hl=${encodeURIComponent(hl)}` +
+      `&q=${encodeURIComponent(rawQ)}`;
+
+    const response = await axios.get(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+          "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "Accept-Language": "en-US,en;q=0.9",
+        Referer: "https://www.youtube.com/",
+      },
+      timeout: 8000,
+      responseType: "text",
+    });
+
+    let parsed = null;
+    const rawBody = response.data;
+
+    if (typeof rawBody === "string") {
+      const jsonpMatch = rawBody.match(/^[^(]*\((.*)\)\s*;?\s*$/s);
+      const jsonpTarget = jsonpMatch ? jsonpMatch[1] : rawBody;
+      const cleaned = jsonpTarget.replace(/^\)\]\}'[^\n]*\n/, "");
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    let suggestions = [];
+    if (Array.isArray(parsed) && Array.isArray(parsed[1])) {
+      suggestions = parsed[1]
+        .map((s) => (Array.isArray(s) ? s[0] : s))
+        .filter((s) => typeof s === "string" && s.length)
+        .slice(0, 10);
+    }
+
+    suggestCache.set(cacheKey, { ts: Date.now(), suggestions });
+    if (suggestCache.size > 500) {
+      const firstKey = suggestCache.keys().next().value;
+      suggestCache.delete(firstKey);
+    }
+
+    res.json({ suggestions });
+  } catch (err) {
+    console.error("YouTube suggest error:", err.message);
+    res.json({ suggestions: [] });
+  }
+});
+
+const relatedCache = new Map();
+const RELATED_TTL = 30 * 60 * 1000;
+
+app.get("/api/youtube/related", async (req, res) => {
+  try {
+    const { videoId, title, maxResults = 12 } = req.query;
+    const apiKey = process.env.YOUTUBE_API_KEY;
+    if (!apiKey) return res.json({ videos: [] });
+    if (!title || !title.trim()) return res.json({ videos: [] });
+
+    const cacheKey = `${videoId || ""}:${title.trim().toLowerCase()}`;
+    const cached = relatedCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < RELATED_TTL) {
+      return res.json({ videos: cached.videos, cached: true });
+    }
+
+    const searchUrl =
+      `https://www.googleapis.com/youtube/v3/search?key=${apiKey}` +
+      `&part=snippet&q=${encodeURIComponent(title.trim())}` +
+      `&maxResults=${Math.min(parseInt(maxResults) + 1, 25)}&type=video&videoEmbeddable=true`;
+
+    const searchResponse = await axios.get(searchUrl);
+    const items = searchResponse.data.items || [];
+    const filtered = items.filter((v) => v.id?.videoId && v.id.videoId !== videoId);
+    const ids = filtered.map((v) => v.id.videoId).join(",");
+
+    let statsMap = {};
+    if (ids) {
+      const statsResponse = await axios.get(
+        `https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${ids}&part=statistics`
+      );
+      (statsResponse.data.items || []).forEach((s) => {
+        statsMap[s.id] = s.statistics || {};
+      });
+    }
+
+    const videos = filtered.map((v) => {
+      const st = statsMap[v.id.videoId] || {};
+      return {
+        id: v.id.videoId,
+        title: v.snippet.title,
+        description: v.snippet.description,
+        channelTitle: v.snippet.channelTitle,
+        channelId: v.snippet.channelId,
+        thumbnail: v.snippet.thumbnails.medium?.url,
+        publishedAt: v.snippet.publishedAt,
+        views: parseInt(st.viewCount || 0),
+        likes: parseInt(st.likeCount || 0),
+        comments: parseInt(st.commentCount || 0),
+      };
+    }).slice(0, parseInt(maxResults));
+
+    relatedCache.set(cacheKey, { ts: Date.now(), videos });
+    if (relatedCache.size > 300) {
+      const firstKey = relatedCache.keys().next().value;
+      relatedCache.delete(firstKey);
+    }
+
+    res.json({ videos });
+  } catch (err) {
+    console.error("YouTube related error:", err.message);
+    res.json({ videos: [] });
   }
 });
 
