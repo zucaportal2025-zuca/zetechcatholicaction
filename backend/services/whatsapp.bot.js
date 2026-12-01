@@ -369,21 +369,40 @@ async connect() {
     const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
     
     // ✅ Save to database as backup - read from file directly
-    const saveToDb = async (creds) => {
-      try {
-        const credsPath = path.join(this.authFolder, 'creds.json');
-        if (fs.existsSync(credsPath)) {
-          const fileCreds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
-          await this.saveCredsToDatabase(fileCreds);
-          console.log(`💾 Creds backed up to database from file (${JSON.stringify(fileCreds).length} chars)`);
-        } else {
-          await this.saveCredsToDatabase(creds);
-          console.log('💾 Creds backed up to database (fallback)');
-        }
-      } catch (error) {
-        console.error('❌ Failed to save creds to database:', error.message);
+  let saveToDbQueue = Promise.resolve();
+
+const saveToDb = (creds) => {
+  saveToDbQueue = saveToDbQueue
+    .then(async () => {
+      const credsPath = path.join(this.authFolder, 'creds.json');
+
+      if (!fs.existsSync(credsPath)) {
+        console.log('⚠️ Credentials file not found. Skipping backup.');
+        return;
       }
-    };
+
+      let fileCreds;
+
+      try {
+        const rawCreds = fs.readFileSync(credsPath, 'utf8');
+        fileCreds = JSON.parse(rawCreds);
+      } catch (error) {
+        console.error('⚠️ Credentials file read failed:', error.message);
+        return;
+      }
+
+      const saved = await this.saveCredsToDatabase(fileCreds);
+
+      if (saved) {
+        console.log('💾 Credentials backed up successfully');
+      }
+    })
+    .catch(error => {
+      console.error('❌ Credentials backup failed:', error.message);
+    });
+
+  return saveToDbQueue;
+};
 
    
 let version;
@@ -433,16 +452,20 @@ if (configuredVersion) {
 this.sock = socket;
 
     // ✅ Listen for creds updates - save to both file and database
-   socket.ev.on('creds.update', async (creds) => {
+socket.ev.on('creds.update', async (creds) => {
   if (this.sock !== socket) return;
-      try {
-        await saveCreds(creds);
-        await saveToDb(creds);
-        console.log('💾 Creds saved to file and database');
-      } catch (error) {
-        console.error('❌ Error saving creds:', error.message);
-      }
-    });
+
+  try {
+    await saveCreds(creds);
+
+    if (this.sock !== socket) return;
+
+    await saveToDb(creds);
+
+  } catch (error) {
+    console.error('❌ Error saving credentials:', error.message);
+  }
+});
 
     // ✅ CONNECTION UPDATE HANDLER
 socket.ev.on('connection.update', async (update) => {
@@ -689,17 +712,13 @@ setTimeout(() => {
         await this.syncAllGroups();
 
         setTimeout(async () => {
-          try {
-            const credsPath = path.join(this.authFolder, 'creds.json');
-            if (fs.existsSync(credsPath)) {
-              const fileCreds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
-              await this.saveCredsToDatabase(fileCreds);
-              console.log(`💾 Complete creds saved to database (${JSON.stringify(fileCreds).length} chars)`);
-            }
-          } catch (error) {
-            console.error('❌ Failed to save complete creds:', error.message);
-          }
-        }, 3000);
+  try {
+    await saveToDb(state.creds);
+    console.log('💾 Initial credentials backup completed');
+  } catch (error) {
+    console.error('❌ Initial credentials backup failed:', error.message);
+  }
+}, 3000);
         
         await this.updateStatus('connected');
         
@@ -920,24 +939,20 @@ cleanupAuth() {
   // =============================================
   // 📤 SEND TO SPECIFIC GROUP (BY ID)
   // =============================================
- async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
+async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
   if (!this.sock || !this.isConnected) {
-    throw new Error('Bot is not connected to WhatsApp');
+    throw new Error('WhatsApp is not connected. Please wait for reconnection.');
   }
 
-if (!this.sock || !this.isConnected) {
-  throw new Error('WhatsApp is not connected. Please wait for reconnection.');
-}
+  const socket = this.sock;
 
-const socket = this.sock;
-
-console.log('📡 WhatsApp send check:', {
-  isConnected: this.isConnected,
-  connectionStatus: this.connectionStatus,
-  hasSocket: !!socket,
-  botNumber: this.botNumber,
-  timestamp: new Date().toISOString()
-});
+  console.log('📡 WhatsApp send check:', {
+    isConnected: this.isConnected,
+    connectionStatus: this.connectionStatus,
+    hasSocket: !!socket,
+    botNumber: this.botNumber,
+    timestamp: new Date().toISOString()
+  });
 
   try {
     // ✅ Build message with mentions support
