@@ -1865,6 +1865,11 @@ const countdownRoutes = require('./routes/countdown');
 app.use('/api', countdownRoutes);
 
 
+//executive
+const executiveRoutes = require('./routes/executive');
+app.use('/api/executive', executiveRoutes);
+
+
 //advert
 // Advertisement Routes
 const advertisementRoutes = require('./routes/advertisementRoutes');

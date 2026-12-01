@@ -816,18 +816,28 @@ model LiturgicalDay {
 }
 
 // ==================== EXECUTIVE MANAGEMENT SYSTEM ====================
-
 model ExecutivePosition {
   id          String   @id @default(uuid())
   title       String   @unique
-  level       Int // 1=Highest (Chairperson), 10=Lowest
-  category    String // leadership, choir, jumuia, media, voice
+  level       Int
+  category    String
   description String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  parentId    String?
+  sortOrder   Int      @default(0)
+  isDefault   Boolean  @default(false)
+  isHidden    Boolean  @default(false)
 
-  executives Executive[] // Current executives in this position
-  history    ExecutiveHistory[] // Historical assignments for this position
+  parent   ExecutivePosition?  @relation("PositionTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children ExecutivePosition[] @relation("PositionTree")
+
+  executives Executive[]
+  history    ExecutiveHistory[]
+
+  @@index([parentId])
+  @@index([category])
+  @@index([isHidden])
 }
 
 model Executive {
