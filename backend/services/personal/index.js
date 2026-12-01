@@ -1,0 +1,346 @@
+const { resolveIdentity, completeLinking, gateMessage, isLinking, cancelLinking } = require('./identity');
+const { getMemory, saveMemory, clearMemory } = require('./memory');
+const { buildDMPrompt, chooseModel, getModelCandidates } = require('./prompt');
+const { runPersonalTool } = require('./tools');
+const { chatWithGroq } = require('../deepseek/deepseekClient');
+
+
+function detectForcedTool(text) {
+  const t = String(text || '').toLowerCase();
+
+    // Booklet request — checked first because it's specific
+  const bookletMatch = text.match(/(?:send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?booklet(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
+  if (bookletMatch) {
+    const query = (bookletMatch[1] || '').trim().replace(/\*+/g, '').trim();
+    if (query && query.length > 2) {
+      return { name: 'sendMassBooklet', args: { query } };
+    }
+    return { name: 'getPastMasses', args: {} };
+  }
+
+  // Also catch "booklet for X" without the leading "send/get"
+  const bookletFor = text.match(/booklet\s+(?:for|of|on)\s+["']?(.+?)["']?$/i);
+  if (bookletFor) {
+    const query = (bookletFor[1] || '').trim().replace(/\*+/g, '').trim();
+    if (query && query.length > 2) {
+      return { name: 'sendMassBooklet', args: { query } };
+    }
+  }
+
+
+  // Minutes — with title extraction
+  const minutesMatch = text.match(/(?:open\s+)?minutes?\s+(?:for|of|about)\s+["']?(.+?)["']?$/i);
+  if (minutesMatch) {
+    const titleQuery = minutesMatch[1].trim().replace(/\*+/g, '').trim();
+    return { name: 'getMyMinutes', args: { title: titleQuery } };
+  }
+  if (/\bminutes?\b/i.test(t) || /\bmeeting\s+(notes?|records?)\b/i.test(t)) {
+    return { name: 'getMyMinutes', args: {} };
+  }
+
+  // Attendance
+  if (/\battend|mass(es)?\s+(did|i|have)|check\s*-?\s*in|nilikuwa|nimekuja\b/.test(t)) {
+    return { name: 'getMyAttendance', args: {} };
+  }
+
+  // Contributions / pledges / payments
+  if (/\bcontribution|pledge|nimelipa|payment|paid\b/.test(t)) {
+    return { name: 'getMyContributions', args: {} };
+  }
+
+  // Profile / who am I
+  if (/\b(profile|who\s+am\s+i|my\s+(details|info|account))\b/.test(t)) {
+    return { name: 'getMyProfile', args: {} };
+  }
+
+  // My tasks
+  if (/\b(task|action\s+item|assigned)\b/.test(t)) {
+    return { name: 'getMyTasks', args: {} };
+  }
+
+    // Past masses
+  if (/\b(past|previous|old|earlier)\s+(mass|masses|program|programs?)\b/i.test(t) ||
+      /\b(mass|masses|program)\s+(past|previous)\b/i.test(t)) {
+    return { name: 'getPastMasses', args: {} };
+  }
+
+  // Open specific mass program
+  const massMatch = text.match(/(?:open|show)\s+(?:the\s+)?(?:mass\s+)?(?:program\s+)?(?:for|on|of)?\s*["']?(.+?)["']?\s*(?:mass|program)?$/i);
+  if (massMatch && /\bmass|program\b/i.test(text)) {
+    return { name: 'getMassProgram', args: { query: massMatch[1].trim().replace(/\*+/g, '') } };
+  }
+
+  // Semester
+  if (/\bsemester|registration\b/.test(t)) {
+    return { name: 'getMySemesterStatus', args: {} };
+  }
+
+  // Notifications
+  if (/\bnotification|unread\b/.test(t)) {
+    return { name: 'getMyNotificationCount', args: {} };
+  }
+
+  // Upcoming masses / events
+  if (/\b(upcoming|next)\s+(mass|event|meeting|program)\b/.test(t)) {
+    return { name: 'getUpcomingMasses', args: {} };
+  }
+
+  // Today's readings
+  if (/\b(today'?s?\s+readings?|mass\s+readings?)\b/.test(t)) {
+    return { name: 'getTodayReadings', args: {} };
+  }
+
+  // Announcements
+  if (/\bannouncement/.test(t)) {
+    return { name: 'getAnnouncements', args: { limit: 5 } };
+  }
+
+  // Hymn lyrics — capture the title
+  const hymnMatch = t.match(/lyrics?\s+(?:for|of)?\s*["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?/i);
+  if (hymnMatch) {
+    return { name: 'getHymnLyrics', args: { query: hymnMatch[1].trim() } };
+  }
+
+  // Hymn search
+  if (/\b(search\s+hymns?|find\s+hymn)\b/.test(t)) {
+    return { name: 'searchHymns', args: { query: text.replace(/.*(?:search|find)\s+hymns?\s*/i, '').trim() } };
+  }
+
+  // Jumuia
+  if (/\bmy\s+jumuia|which\s+jumuia\b/.test(t)) {
+    return { name: 'getMyJumuia', args: {} };
+  }
+
+  // Executive team
+  if (/\bexecutive\s+team|who\s+is\s+the\s+(chair|secretary|treasurer)\b/.test(t)) {
+    return { name: 'getExecutiveTeam', args: {} };
+  }
+
+  // Birthday
+  if (/\bbirthday\b/.test(t)) {
+    return { name: 'getMyBirthdayStatus', args: {} };
+  }
+
+  return null;
+}
+
+const seenMessages = new Map();
+const SEEN_TTL_MS = 5 * 60 * 1000;
+
+const userCooldown = new Map();
+const COOLDOWN_MS = 1500;
+
+setInterval(() => {
+  const cutoff = Date.now() - SEEN_TTL_MS;
+  for (const [k, ts] of seenMessages.entries()) {
+    if (ts < cutoff) seenMessages.delete(k);
+  }
+  const cooldownCutoff = Date.now() - 60 * 1000;
+  for (const [k, ts] of userCooldown.entries()) {
+    if (ts < cooldownCutoff) userCooldown.delete(k);
+  }
+}, 60 * 1000).unref();
+
+function isDuplicate(msgId) {
+  if (!msgId) return false;
+  if (seenMessages.has(msgId)) return true;
+  seenMessages.set(msgId, Date.now());
+  return false;
+}
+
+function isRateLimited(sender) {
+  const last = userCooldown.get(sender) || 0;
+  if (Date.now() - last < COOLDOWN_MS) return true;
+  userCooldown.set(sender, Date.now());
+  return false;
+}
+
+function stripMarkdown(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '*$1*')
+    .replace(/\[(.+?)\]\((.+?)\)/g, '$1: $2')
+    .replace(/^[-*]\s+/gm, '- ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function cleanReply(text, fallback = 'How can I help you today?') {
+  const cleaned = stripMarkdown(text);
+  if (!cleaned || cleaned.length < 2) return fallback;
+  return cleaned.slice(0, 3500);
+}
+
+function wantsPrivateData(text) {
+  return /\b(my|mine|me|i)\b/i.test(text) && (
+    /attend|contribution|pledge|payment|profile|membership|jumuia|task|minute|semester|notification|birthday|badge|dm|game|block|balance|owe/i.test(text)
+  );
+}
+
+async function safeSend(bot, to, message) {
+  if (!message || !message.trim()) return;
+  try {
+    await bot.sendToUser(to, message);
+  } catch (err) {
+    console.error('[personal] send failed:', err.message);
+  }
+}
+
+async function safeTyping(bot, to) {
+  try {
+    await bot.sock?.sendPresenceUpdate('composing', to);
+  } catch (_) {}
+}
+
+async function callAI(messages, userContext, mode) {
+  const candidates = getModelCandidates(mode);
+  let lastErr = null;
+
+  for (const model of candidates) {
+    try {
+      const result = await chatWithGroq(messages, { ...userContext, preferredModel: model });
+      if (result) return result;
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || '').toLowerCase();
+      const retriable = msg.includes('rate') || msg.includes('429') || msg.includes('overload') || msg.includes('timeout');
+      if (!retriable) break;
+    }
+  }
+
+  if (lastErr) console.error('[personal] AI error:', lastErr.message);
+  return null;
+}
+
+async function handlePersonalDM(bot, from, text, msg, sender) {
+  if (isDuplicate(msg?.key?.id)) return;
+  if (isRateLimited(sender)) return;
+
+  try {
+    await safeTyping(bot, from);
+
+    const identity = await resolveIdentity(sender, msg?.pushName, bot.sock);
+
+    if (identity.state === 'awaiting_membership') {
+      const reply = await completeLinking(identity, text);
+      if (identity.linked || !identity.linked) clearMemory(from);
+      return safeSend(bot, from, reply);
+    }
+
+    if (!identity.linked) {
+      const trimmed = String(text || '').trim();
+      if (!trimmed) return safeSend(bot, from, gateMessage());
+      const looksLikeMembership = /^[A-Z0-9#\-\s]{3,20}$/i.test(trimmed) && /\d/.test(trimmed);
+      if (looksLikeMembership) {
+        const reply = await completeLinking(identity, trimmed);
+        return safeSend(bot, from, reply);
+      }
+      return safeSend(bot, from, gateMessage());
+    }
+
+    const history = await getMemory(from);
+    const mode = chooseModel(identity, text, history);
+
+    const userContext = {
+      source: 'whatsapp_dm',
+      linked: true,
+      user: identity.user,
+      phone: identity.phone,
+      pushName: identity.pushName
+    };
+
+    // ===== FORCED TOOL DETECTION =====
+    const forced = detectForcedTool(text);
+    if (forced) {
+      console.log('[personal] forced tool:', forced.name, forced.args);
+      const toolResult = await runPersonalTool(forced.name, forced.args || {}, identity);
+
+      if (toolResult?.sendDocument) {
+        const doc = toolResult.sendDocument;
+        const caption = toolResult.message || 'Here is your document.';
+        try {
+          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
+        } catch (err) {
+          console.error('[personal] document send failed:', err.message);
+          return safeSend(bot, from, 'Could not send that file right now. Please try again.');
+        }
+        await saveMemory(from, text, caption);
+        return;
+      } else if (toolResult?.message) {
+        reply = toolResult.message;
+      }
+
+      let reply = toolResult?.message || 'I could not fetch that right now.';
+
+      if (!reply || reply.trim().length < 2) {
+        reply = 'I could not find that information. Please check the portal for details.';
+      }
+
+      reply = cleanReply(reply);
+      await saveMemory(from, text, reply);
+      return safeSend(bot, from, reply);
+    }
+    // ===== END FORCED TOOL =====
+
+    const messages = buildDMPrompt(identity, history, text);
+
+    let ai = await callAI(messages, userContext, mode);
+    if (!ai) {
+      return safeSend(bot, from, `I could not process that right now. Please try again in a moment.\n\nPortal: https://www.zetechcatholicaction.com/dashboard`);
+    }
+
+    let reply = ai.content || '';
+
+    if (ai.action?.name) {
+      const toolResult = await runPersonalTool(ai.action.name, ai.action.arguments || {}, identity);
+
+      if (toolResult?.sendDocument) {
+        const doc = toolResult.sendDocument;
+        try {
+          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype);
+        } catch (err) {
+          console.error('[personal] document send failed:', err.message);
+          return safeSend(bot, from, 'Could not send that file right now. Please try again.');
+        }
+        reply = toolResult.message || 'Here is your document.';
+      } else if (toolResult?.message) {
+        reply = toolResult.message;
+      }
+    }
+
+    if (!reply || reply.trim().length < 2) {
+      if (wantsPrivateData(text)) {
+        reply = `I did not find that data. Please check the portal: https://www.zetechcatholicaction.com/dashboard`;
+      } else {
+        reply = `How can I help you today?`;
+      }
+    }
+
+    reply = cleanReply(reply);
+
+    await saveMemory(from, text, reply);
+    await safeSend(bot, from, reply);
+
+  } catch (err) {
+    console.error('[personal] handler error:', err.message);
+    try {
+      await safeSend(bot, from, `Something went wrong. Please try again.`);
+    } catch (_) {}
+  }
+}
+
+async function handleLinkingCancel(sender, sock) {
+  try {
+    const identity = await resolveIdentity(sender, null, sock);
+    if (identity.state === 'awaiting_membership') {
+      cancelLinking(identity.phone);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+module.exports = { handlePersonalDM, handleLinkingCancel };

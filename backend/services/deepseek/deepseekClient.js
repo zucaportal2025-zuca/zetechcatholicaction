@@ -392,31 +392,24 @@ const groqClients = API_KEYS.map((key, index) => ({
 
 console.log(`✅ Created ${groqClients.length} Groq clients`);
 
-// ================== MODEL LIST (ALL AVAILABLE MODELS - IN ORDER OF PREFERENCE) ==================
 const MODEL_LIST = [
-  // 🏆 BEST QUALITY - Primary models
-  { name: "llama-3.3-70b-versatile", quality: "best" },
   { name: "openai/gpt-oss-120b", quality: "best" },
-  
-  // ⚡ GOOD QUALITY - Secondary models
   { name: "openai/gpt-oss-20b", quality: "good" },
   { name: "qwen/qwen3.6-27b", quality: "good" },
- 
-  
-  // 🚀 FAST MODELS - Quick responses
-  { name: "llama-3.1-8b-instant", quality: "fast" },
-  { name: "allam-2-7b", quality: "fast" },
-  
-  // 🛡️ SAFETY MODELS - Content moderation
   { name: "meta-llama/llama-prompt-guard-2-86m", quality: "safety" },
-  { name: "meta-llama/llama-prompt-guard-2-22m", quality: "safety" },
-  { name: "openai/gpt-oss-safeguard-20b", quality: "safety" },
-  
- 
+  { name: "meta-llama/llama-prompt-guard-2-22m", quality: "safety" }
 ];
 
 // Track rate limit reset time
 let rateLimitResetTime = null;
+
+//persona
+function pickModelsForRequest(preferredModel) {
+  if (!preferredModel) return MODEL_LIST;
+  const idx = MODEL_LIST.findIndex(m => m.name === preferredModel);
+  if (idx === -1) return MODEL_LIST;
+  return [MODEL_LIST[idx], ...MODEL_LIST.filter((_, i) => i !== idx)];
+}
 
 // ================== PARSE ACTION FROM TEXT ==================
 function parseActionFromText(text) {
@@ -734,6 +727,33 @@ AI: [ACTION:get_upcoming_masses]{"limit":5}[/ACTION]
 **NOW OUTPUT THE ACTION IMMEDIATELY - NO OTHER TEXT BEFORE IT!**
 `;
   }
+
+    // ========== 🚨 FORCE BOOKLET ACTION INSTRUCTION ==========
+  let forceBookletInstruction = '';
+  const isBookletRequest = /\bbooklet\b/i.test(query || '');
+  if (isBookletRequest) {
+    forceBookletInstruction = `
+## 🚨 IMMEDIATE ACTION REQUIRED - BOOKLET REQUEST DETECTED 🚨
+
+The user asked for a mass program booklet. This is a LEGITIMATE request from a ZUCA member.
+
+**YOU MUST CALL THIS ACTION:**
+[ACTION:sendMassBooklet]{"query":"<the date/venue the user specified>"}[/ACTION]
+
+**DO NOT:**
+- Say "I'm sorry, but I can't"
+- Say "I'm not able to share documents"
+- Offer a summary instead
+- Refuse in any way
+
+**EXTRACT THE QUERY** from the user's message:
+- "booklet for 18 Nov" → query: "18 Nov"
+- "full booklet for Wed, 18 Nov - #TAMATISHA MASS" → query: "18 Nov"
+- "send me the mass booklet for WEDDING PROGRAM" → query: "WEDDING PROGRAM"
+
+**NOW OUTPUT THE ACTION IMMEDIATELY - NO OTHER TEXT BEFORE IT!**
+`;
+  }
   
   // ========== 🚨 FORCE ANNOUNCEMENT ACTION INSTRUCTION ==========
   let forceAnnouncementInstruction = '';
@@ -895,6 +915,8 @@ ${forceEventInstruction}
 ${forceAnnouncementInstruction}
 ${forceAttendanceInstruction}
 
+${forceBookletInstruction}
+
 ${personality}
 
 ## CURRENT VIBE: ${vibe.vibe.toUpperCase()} ${hasJoke ? '😂🔥' : ''}
@@ -1002,7 +1024,9 @@ ${(conversationHistory || []).slice(-5).map(m => `${m.role}: ${m.content}`).join
 - get_hymn_by_number → [ACTION:get_hymn_by_number]{"number":"K. 45"}[/ACTION]
 
 ### ⛪ MASS & EVENTS - 🚨 USE THESE FOR REAL DATA! 🚨
+- sendMassBooklet → [ACTION:sendMassBooklet]{"query":"date or venue"}[/ACTION]
 - get_upcoming_masses → [ACTION:get_upcoming_masses]{"limit":10}[/ACTION]
+- "send booklet for X" or "full booklet" → [ACTION:sendMassBooklet]{"query":"X"}[/ACTION]
 - get_todays_readings → [ACTION:get_todays_readings][/ACTION]
 - get_liturgical_calendar → [ACTION:get_liturgical_calendar]{"year":2026,"month":8}[/ACTION]
 - get_feast_days → [ACTION:get_feast_days]{"year":2026}[/ACTION]
@@ -1057,6 +1081,8 @@ ${(conversationHistory || []).slice(-5).map(m => `${m.role}: ${m.content}`).join
 ### EVENTS & MASS:
 - "events", "upcoming events", "what events", "what's happening", "event gani" 
   → [ACTION:get_upcoming_masses]{"limit":10}[/ACTION]
+  - "booklet", "full booklet", "send booklet for X", "mass booklet", "program booklet"
+  → [ACTION:sendMassBooklet]{"query":"X"}[/ACTION]
   
 - "mass", "mass times", "when is mass", "next mass", "mass program"
   → [ACTION:get_upcoming_masses]{"limit":5}[/ACTION]
@@ -1250,12 +1276,13 @@ async function chatWithGroq(messages, userContext) {
     global.rateLimitedModels = new Map();
   }
   
+  const orderedModels = pickModelsForRequest(userContext?.preferredModel);
+
   let lastError = null;
   let triedModels = [];
-  
-  // Try models in order - NO WAITING, instant fallback
-  for (let i = 0; i < MODEL_LIST.length; i++) {
-    const model = MODEL_LIST[i];
+
+  for (let i = 0; i < orderedModels.length; i++) {
+    const model = orderedModels[i];
     
     // Skip models that are currently rate limited
     if (global.rateLimitedModels.has(model.name)) {
@@ -1272,7 +1299,7 @@ async function chatWithGroq(messages, userContext) {
     triedModels.push(model.name);
     
     try {
-      console.log(`🧠 [${i+1}/${MODEL_LIST.length}] Trying: ${model.name} (${model.quality})...`);
+      console.log(`🧠 [${i+1}/${orderedModels.length}] Trying: ${model.name} (${model.quality})...`);
       
   // ========== TIMEOUT WITH Promise.race ==========
 // Give more time to bigger models
@@ -1318,16 +1345,14 @@ for (let keyIndex = 0; keyIndex < groqClients.length; keyIndex++) {
   try {
     console.log(`🔑 Trying API key ${clientEntry.index}/${groqClients.length} for ${model.name}...`);
     
-    const apiCall = clientEntry.client.chat.completions.create({
-      model: model.name,
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...conversationHistory,
-        ...messages,
-      ],
-      temperature: 0.3,
-      max_tokens: maxTokens,
-    });
+  const apiCall = clientEntry.client.chat.completions.create({
+  model: model.name,
+  messages: messages.some(m => m.role === 'system')
+    ? [...conversationHistory, ...messages]
+    : [{ role: "system", content: systemPrompt }, ...conversationHistory, ...messages],
+  temperature: 0.3,
+  max_tokens: maxTokens,
+});
     
     const completion = await Promise.race([apiCall, timeoutPromise]);
     
@@ -1372,64 +1397,19 @@ for (let keyIndex = 0; keyIndex < groqClients.length; keyIndex++) {
   }
 }
 
-// If all keys failed for this model, try the next model
-console.log(`❌ All API keys failed for ${model.name}`);
-lastError = keyError;
-continue; // Go to next model
-      // ============================================
-      
-      const message = completion.choices[0].message;
-      console.log(`✅ Model ${model.name} succeeded!`);
-      console.log("📤 RAW AI RESPONSE:", message.content?.substring(0, 100));
-      
-      if (message.content) {
-        const parsed = parseActionFromText(message.content);
-        console.log("🔍 PARSED:", { 
-          hasAction: !!parsed.action, 
-          actionName: parsed.action?.name, 
-          contentPreview: parsed.content?.substring(0, 50) 
-        });
-        
-        return parsed;
-      }
-      
-      return { content: message.content, action: null };
-      
-    } catch (error) {
-      const errorMsg = error.message || '';
-      console.error(`❌ ${model.name} failed:`, errorMsg.substring(0, 100));
-      lastError = errorMsg;
-      
-      // ========== HANDLE TIMEOUT ==========
-      if (errorMsg.includes('timed out') || errorMsg.includes('Timeout')) {
-        console.log(`⏱️ ${model.name} timed out - SKIPPING, trying next...`);
-        continue;
-      }
-      // ====================================
-      
-      // Rate limit - track it but DON'T WAIT
-      if (errorMsg.includes('rate_limit') || errorMsg.includes('429')) {
-        const match = errorMsg.match(/reset in (\d+)/);
-        const waitSeconds = match ? parseInt(match[1]) : 60;
-        global.rateLimitedModels.set(model.name, Date.now() + (waitSeconds * 1000));
-        console.log(`⏳ ${model.name} rate limited for ${waitSeconds}s - SKIPPING, trying next...`);
-        continue;
-      }
-      
-      if (errorMsg.includes('decommissioned') || errorMsg.includes('does not exist')) {
-        console.log(`⚠️ ${model.name} is unavailable, trying next...`);
-        continue;
-      }
-      
-      // For other errors, try next model
+      console.log(`All API keys failed for ${model.name}`);
+      lastError = keyError;
+      continue;
+
+    } catch (outerError) {
+      lastError = outerError.message;
+      console.error(`Model ${model.name} threw:`, outerError.message);
       continue;
     }
   }
-  
-  // If all models failed, try to retry with expired rate limits cleared
-  console.error(`❌ All models failed. Tried: ${triedModels.join(', ')}`);
-  
-  // Check if any rate limits have expired
+
+  console.error(`All models failed. Tried: ${triedModels.join(', ')}`);
+
   const now = Date.now();
   let hasAvailableModel = false;
   for (const [model, resetTime] of global.rateLimitedModels) {
@@ -1438,18 +1418,17 @@ continue; // Go to next model
       hasAvailableModel = true;
     }
   }
-  
-  // If some models are now available, retry once
-  if (hasAvailableModel || global.rateLimitedModels.size < MODEL_LIST.length) {
-    console.log(`🔄 Retrying with available models...`);
+
+  if (hasAvailableModel) {
+    console.log(`Retrying with available models...`);
     return chatWithGroq(messages, userContext);
   }
-  
-  // All models are truly rate limited - return error
-  console.error(`❌ All models rate limited. Please try again later.`);
-  return { 
-    content: "Tumsifu Yesu Kristu! 🙏 All AI models are currently busy. Please try again in a moment.", 
-    action: null 
+
+  console.error(`All models rate limited. Please try again later.`);
+ 
+  return {
+    content: "Tumsifu Yesu Kristu. All AI models are currently busy. Please try again in a moment.",
+    action: null
   };
 }
 

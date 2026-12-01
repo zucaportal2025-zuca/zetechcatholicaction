@@ -346,6 +346,52 @@ async function executeToolCall(toolName, args, context) {
         return { success: true, message: `Pledge approved. New status: ${newStatus}` };
       }
 
+            // ==================== MASS BOOKLET ====================
+      case "sendMassBooklet":
+      case "send_mass_booklet":
+      case "get_mass_booklet":
+      case "download_booklet": {
+        const { generateMassBooklet } = require("../personal/booklet");
+
+        const query = String(
+          args?.query || args?.title || args?.date || args?.venue || ""
+        ).trim();
+
+        if (!query) {
+          return {
+            message:
+              "Which mass booklet? Give me a date (e.g. 18 Nov) or venue.",
+            error: "missing_query"
+          };
+        }
+
+        try {
+          const { buffer, fileName, program } = await generateMassBooklet(query);
+          const massId = program?.id;
+          const link = massId
+            ? `${FRONTEND_URL}/mass-programs?program=${massId}`
+            : `${FRONTEND_URL}/mass-programs`;
+
+          return {
+            message:
+              `Booklet for ${program.formattedDate || program.date} (${program.venue || 'Mass'}) - sending to your DM.\n\n` +
+              `View styled version online:\n${link}`,
+            sendDocument: {
+              buffer,
+              fileName,
+              mimetype: "application/pdf"
+            },
+            _sendToDm: true
+          };
+        } catch (err) {
+          console.error("sendMassBooklet error:", err.message);
+          return {
+            message: err.message || "Could not generate that booklet."
+          };
+        }
+      }
+
+
       // ==================== MASS & LITURGY ====================
             // ==================== MASS & LITURGY ====================
      case "get_upcoming_masses":

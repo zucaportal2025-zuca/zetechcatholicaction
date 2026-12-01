@@ -1170,6 +1170,53 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     }
   }
 
+    async sendDocumentToUser(phoneOrJid, buffer, fileName = 'document.pdf', mimetype = 'application/pdf', caption = null) {
+    if (!this.sock || !this.isConnected) {
+      throw new Error('Bot is not connected to WhatsApp');
+    }
+
+    let jid = String(phoneOrJid || '');
+    if (!jid.includes('@')) {
+      let n = jid.replace(/[^0-9]/g, '');
+      if (n.startsWith('0')) n = '254' + n.slice(1);
+      else if (n.length === 9) n = '254' + n;
+      else if (n.length === 12 && !n.startsWith('254')) n = '254' + n.slice(3);
+      jid = `${n}@s.whatsapp.net`;
+    }
+
+    const payload = {
+      document: buffer,
+      mimetype,
+      fileName
+    };
+    if (caption) payload.caption = caption;
+
+    const result = await this.sock.sendMessage(jid, payload);
+
+    console.log(`Document sent to ${jid}: ${fileName}`);
+
+    if (result && result.key && result.key.id) {
+      try {
+        await prisma.whatsAppMessage.create({
+          data: {
+            messageId: result.key.id,
+            phoneNumber: jid,
+            message: `[DOCUMENT] ${fileName}`,
+            originalMessage: `[DOCUMENT] ${fileName}`,
+            type: 'user',
+            status: 'sent',
+            sentAt: new Date()
+          }
+        });
+      } catch (err) {
+        console.error('Failed to track document message:', err.message);
+      }
+    }
+
+    return result;
+  }
+
+
   // =============================================
   // 📤 SEND CONTRIBUTION LIST
   // =============================================
@@ -1331,11 +1378,17 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     }
     // -----------------------------------------------------------
 
-    console.log(`📩 Message from ${from}: ${text.substring(0, 50)}`);
+       console.log(`📩 Message from ${from}: ${text.substring(0, 50)}`);
 
     const isGroup = from.endsWith('@g.us');
-    
+
+    if (!isGroup) {
+      const { handlePersonalDM } = require('./personal');
+      return await handlePersonalDM(this, from, text, msg, sender);
+    }
+
     if (isGroup) {
+   
 
   
   // =============================================
@@ -1549,10 +1602,35 @@ if (sender && !sender.includes(botNumber) && !sender.includes(lidNumber)) {
       const aiResponse = await this.callAISystem(cleanForAI, from, userJids, senderName);
       
       if (aiResponse) {
-        // ✅ Send with mentions (both mentioned user AND sender)
         await this.sendToSpecificGroup(from, aiResponse, msg, userJids);
       } else {
         await this.sendToSpecificGroup(from, '🙏 ');
+      }
+
+      // 📄 If the AI triggered a document, send it to the sender's DM
+      if (this._pendingDocument) {
+        const doc = this._pendingDocument;
+        const sendToDm = this._pendingDocumentToDm;
+        this._pendingDocument = null;
+        this._pendingDocumentToDm = false;
+
+        if (sendToDm) {
+          try {
+            let dmJid = sender.includes('@lid')
+              ? sender
+              : `${sender.split('@')[0]}@s.whatsapp.net`;
+
+            await this.sendDocumentToUser(
+              dmJid,
+              doc.buffer,
+              doc.fileName,
+              doc.mimetype || 'application/pdf'
+            );
+            console.log(`📄 Booklet DM'd to ${dmJid}`);
+          } catch (err) {
+            console.error('❌ Booklet DM failed:', err.message);
+          }
+        }
       }
       
     } catch (error) {
@@ -1607,6 +1685,10 @@ async callAISystem(message, from, mentionedJids = [], senderName = 'Someone') {
         console.log('📦 Action result:', JSON.stringify(actionResult, null, 2));
         
         if (actionResult) {
+          if (actionResult.sendDocument) {
+            this._pendingDocument = actionResult.sendDocument;
+            this._pendingDocumentToDm = !!actionResult._sendToDm;
+          }
           if (actionResult.message) {
             finalReply = actionResult.message;
           } else {
