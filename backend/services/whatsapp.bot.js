@@ -925,30 +925,19 @@ cleanupAuth() {
     throw new Error('Bot is not connected to WhatsApp');
   }
 const socket = this.sock;
-const readyState = socket?.ws?.readyState;
+if (!this.sock || !this.isConnected) {
+  throw new Error('WhatsApp is not connected. Please wait for reconnection.');
+}
 
-const socketStates = {
-  0: 'CONNECTING',
-  1: 'OPEN',
-  2: 'CLOSING',
-  3: 'CLOSED'
-};
+const socket = this.sock;
 
-console.log('📡 WhatsApp socket diagnostic:', {
+console.log('📡 WhatsApp send check:', {
   isConnected: this.isConnected,
   connectionStatus: this.connectionStatus,
   hasSocket: !!socket,
-  readyState,
-  readyStateName: socketStates[readyState] || 'UNKNOWN',
   botNumber: this.botNumber,
   timestamp: new Date().toISOString()
 });
-
-if (readyState !== 1) {
-  throw new Error(
-    `WhatsApp socket is not open. State: ${socketStates[readyState] || readyState}`
-  );
-}
 
   try {
     // ✅ Build message with mentions support
