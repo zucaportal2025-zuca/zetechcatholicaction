@@ -385,9 +385,18 @@ async connect() {
       }
     };
 
-    const { version } = await fetchLatestWaWebVersion();
+   const {
+  version,
+  isLatest,
+  error: versionError
+} = await fetchLatestWaWebVersion();
 
-console.log('📱 WhatsApp Web version:', version);
+console.log('📱 WhatsApp Web version:', version?.join('.'));
+console.log('📱 Is latest version:', isLatest);
+
+if (versionError) {
+  console.error('❌ WhatsApp version fetch failed:', versionError);
+}
 
     // ✅ Create socket with file-based auth
    const socket = makeWASocket({
