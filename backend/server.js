@@ -1841,7 +1841,10 @@ const whatsappBotRoutes = require('./routes/whatsapp.bot.routes');
 const bot = require('./services/whatsapp.bot');
 
 app.use('/api/whatsapp/bot', whatsappBotRoutes);
-
+setTimeout(() => {
+  console.log('🤖 Starting WhatsApp Bot...');
+  bot.connect().catch(err => console.error('Bot start error:', err));
+}, 3000);
 
 
 //feedback
