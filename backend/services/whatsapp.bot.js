@@ -1088,12 +1088,14 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
       sendOptions.mentions = mentionedJids;
       console.log(`📌 Tagging ${mentionedJids.length} users:`, mentionedJids);
     }
+    console.log('🚀 ABOUT TO CALL BAILEYS sendMessage:', groupId);
     
    const result = await socket.sendMessage(
       groupId,
       sendOptions,
       quoted ? { quoted } : {}
     );
+    console.log('📨 BAILEYS sendMessage RETURNED:', result?.key?.id);
     
     console.log(`✅ Message sent to ${groupId}`);
     
