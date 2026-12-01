@@ -1,5 +1,10 @@
 // services/whatsapp.bot.js
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestWaWebVersion
+} = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const QRCode = require('qrcode');
 const { PrismaClient } = require('@prisma/client');
@@ -352,7 +357,7 @@ async connect() {
     
     console.log('🔌 Connecting to WhatsApp...');
 
-    await this.restoreCredsFromDatabase(); 
+    //await this.restoreCredsFromDatabase(); 
     
     // ✅ Ensure auth folder exists
     if (!fs.existsSync(this.authFolder)) {
@@ -380,19 +385,27 @@ async connect() {
       }
     };
 
+    const { version } = await fetchLatestWaWebVersion();
+
+console.log('📱 WhatsApp Web version:', version);
+
     // ✅ Create socket with file-based auth
-    this.sock = makeWASocket({
-      auth: state,
-      printQRInTerminal: false,
-      browser: ['ZUCA Bot', 'Chrome', '120.0.0.0'],
-      defaultQueryTimeoutMs: 60000,
-      keepAliveIntervalMs: 10000,
-      markOnlineOnConnect: true,
-      syncFullHistory: false,
-    });
+   const socket = makeWASocket({
+  version,
+  auth: state,
+  printQRInTerminal: false,
+  browser: ['ZUCA Bot', 'Chrome', '120.0.0.0'],
+  defaultQueryTimeoutMs: 60000,
+  keepAliveIntervalMs: 10000,
+  markOnlineOnConnect: true,
+  syncFullHistory: false,
+});
+
+this.sock = socket;
 
     // ✅ Listen for creds updates - save to both file and database
-    this.sock.ev.on('creds.update', async (creds) => {
+   socket.ev.on('creds.update', async (creds) => {
+  if (this.sock !== socket) return;
       try {
         await saveCreds(creds);
         await saveToDb(creds);
@@ -403,7 +416,9 @@ async connect() {
     });
 
     // ✅ CONNECTION UPDATE HANDLER
-    this.sock.ev.on('connection.update', async (update) => {
+socket.ev.on('connection.update', async (update) => {
+  // Ignore events from an old socket
+  if (this.sock !== socket) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -437,24 +452,72 @@ async connect() {
         
         this.connectionStatus = 'qr_required';
         await this.updateStatus('qr_required');
-        this.isConnecting = false; // QR shown, can accept new connections
+       
       }
 
       if (connection === 'close') {
-        const statusCode = (lastDisconnect?.error)?.output?.statusCode;
+       const statusCode =
+  lastDisconnect?.error?.output?.statusCode ??
+  lastDisconnect?.error?.statusCode;
+
+console.log('🔴 WhatsApp connection closed:', {
+  statusCode,
+  error: lastDisconnect?.error?.message,
+  reason: lastDisconnect?.error?.output?.payload
+});
+
+const wasConnected = this.isConnected;
+
+this.isConnected = false;
+this.sock = null;
         const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
         
         console.log(`🔴 Connection closed. Status: ${statusCode}`);
         
         // ✅ QR timeout - stop reconnecting
-        if (statusCode === 408) {
-          console.log('⏰ QR code timed out. Waiting for user to scan.');
-          this.connectionStatus = 'qr_required';
-          await this.updateStatus('qr_required');
-          this.isConnecting = false;
-          this.isConnected = false;
-          return;
-        }
+       // Handle 408 differently depending on whether the bot was authenticated
+if (statusCode === 408) {
+
+  if (wasConnected) {
+    console.log('⚠️ Connection timed out after successful login. Reconnecting...');
+
+    if (this.reconnectAttempts < this.maxReconnectAttempts) {
+      this.reconnectAttempts++;
+
+      const delay = Math.min(
+        5000 * Math.pow(1.5, this.reconnectAttempts),
+        60000
+      );
+
+      this.connectionStatus = 'reconnecting';
+      await this.updateStatus('reconnecting');
+
+      console.log(`🔄 Reconnecting in ${delay / 1000}s...`);
+
+      setTimeout(() => {
+        this.isConnecting = false;
+        this.connect();
+      }, delay);
+
+    } else {
+      this.connectionStatus = 'error';
+      this.lastError = 'Max reconnection attempts reached';
+      await this.updateStatus('error');
+      this.isConnecting = false;
+
+      console.log('❌ Maximum reconnection attempts reached.');
+    }
+
+  } else {
+    console.log('⏰ Initial QR code timed out. Waiting for user to scan.');
+
+    this.connectionStatus = 'qr_required';
+    await this.updateStatus('qr_required');
+    this.isConnecting = false;
+  }
+
+  return;
+}
         
         // ✅ Conflict - wait longer with exponential backoff
         if (statusCode === 440 || statusCode === 409) {
@@ -462,11 +525,12 @@ async connect() {
           this.reconnectAttempts++;
           const delay = Math.min(10000 * Math.pow(2, this.reconnectAttempts), 120000);
           console.log(`⏳ Waiting ${delay/1000}s before retry (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
-          this.isConnecting = false;
-          this.isConnected = false;
-          setTimeout(() => {
-            this.connect();
-          }, delay);
+         this.isConnected = false;
+
+setTimeout(() => {
+  this.isConnecting = false;
+  this.connect();
+}, delay);
           return;
         }
         
@@ -620,9 +684,10 @@ async connect() {
     });
 
     // Listen for incoming messages
-    this.sock.ev.on('messages.upsert', async (m) => {
-      await this.handleIncomingMessage(m);
-    });
+  socket.ev.on('messages.upsert', async (m) => {
+  if (this.sock !== socket || !this.isConnected) return;
+  await this.handleIncomingMessage(m);
+});
 
   } catch (error) {
     console.error('❌ Connection error:', error.message);
@@ -794,12 +859,9 @@ cleanupAuth() {
     }
 
     try {
-     const result = await this.sock.sendMessage(
-    groupId,
-    {
-        text: message
-    },
-    quoted ? { quoted } : {}
+    const result = await this.sock.sendMessage(
+  this.groupId,
+  { text: message }
 );
       console.log(`✅ Group message sent: ${message.substring(0, 50)}...`);
       
@@ -833,6 +895,11 @@ cleanupAuth() {
   if (!this.sock || !this.isConnected) {
     throw new Error('Bot is not connected to WhatsApp');
   }
+  const socket = this.sock;
+
+if (socket.ws?.readyState !== 1) {
+  throw new Error('WhatsApp socket is not open. Please wait for reconnection.');
+}
 
   try {
     // ✅ Build message with mentions support
@@ -846,7 +913,7 @@ cleanupAuth() {
       console.log(`📌 Tagging ${mentionedJids.length} users:`, mentionedJids);
     }
     
-    const result = await this.sock.sendMessage(
+   const result = await socket.sendMessage(
       groupId,
       sendOptions,
       quoted ? { quoted } : {}
