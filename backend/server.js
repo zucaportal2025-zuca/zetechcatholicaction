@@ -6499,84 +6499,221 @@ app.post("/api/notifications/subscribe", authenticate, async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+// ================== PUBLIC YOUTUBE LATEST VIDEOS ==================
 
-// ================== PUBLIC YOUTUBE ROUTE FOR USERS ==================
+// Shared server-side cache
+const youtubeLatestCache = {
+  data: null,
+  expiresAt: 0,
+  staleUntil: 0,
+  refreshing: null
+};
 
-// Get latest YouTube videos for user page (NO AUTH NEEDED)
-app.get("/api/youtube/latest", async (req, res) => {
-  try {
-    const channelId = process.env.YOUTUBE_CHANNEL_ID || "UCJ7NvR5_ZUwhtM16sJY4anQ";
+const YOUTUBE_LATEST_TTL = 30 * 60 * 1000; // 30 minutes
+const YOUTUBE_STALE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+
+async function refreshYoutubeLatest() {
+  if (youtubeLatestCache.refreshing) {
+    return youtubeLatestCache.refreshing;
+  }
+
+  youtubeLatestCache.refreshing = (async () => {
     const apiKey = process.env.YOUTUBE_API_KEY;
-    
+    const channelId =
+      process.env.YOUTUBE_CHANNEL_ID || "UCJ7NvR5_ZUwhtM16sJY4anQ";
+
     if (!apiKey) {
-      return res.status(400).json({ error: "YouTube API key not configured" });
+      throw new Error("YouTube API key not configured");
     }
-    
-    // Get latest videos
+
+    // 1. Fetch latest videos
     const videosResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/search?key=${apiKey}&channelId=${channelId}&part=snippet&order=date&maxResults=20&type=video`
+      "https://www.googleapis.com/youtube/v3/search",
+      {
+        params: {
+          key: apiKey,
+          channelId,
+          part: "snippet",
+          order: "date",
+          maxResults: 20,
+          type: "video"
+        },
+        timeout: 15000
+      }
     );
-    
-    const videoIds = videosResponse.data.items.map(v => v.id.videoId).filter(id => id).join(',');
-    
-    let videoStats = { data: { items: [] } };
-    if (videoIds) {
-      videoStats = await axios.get(
-`https://www.googleapis.com/youtube/v3/videos?key=${apiKey}&id=${videoIds}&part=statistics,contentDetails,liveStreamingDetails,contentDetails,liveStreamingDetails`
-      );
-    }
-    
-    // Get channel info
-    const channelResponse = await axios.get(
-      `https://www.googleapis.com/youtube/v3/channels?part=statistics,contentDetails,snippet&id=${channelId}&key=${apiKey}`
-    );
-    
+
+    const videoItems = videosResponse.data.items || [];
+
+    const videoIds = videoItems
+      .map(video => video.id?.videoId)
+      .filter(Boolean)
+      .join(",");
+
+    // 2. Fetch video statistics and channel information
+    const [videoStats, channelResponse] = await Promise.all([
+      videoIds
+        ? axios.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            {
+              params: {
+                key: apiKey,
+                id: videoIds,
+                part: "statistics"
+              },
+              timeout: 15000
+            }
+          )
+        : Promise.resolve({ data: { items: [] } }),
+
+      axios.get(
+        "https://www.googleapis.com/youtube/v3/channels",
+        {
+          params: {
+            key: apiKey,
+            part: "statistics,snippet",
+            id: channelId
+          },
+          timeout: 15000
+        }
+      )
+    ]);
+
+    const statsItems = videoStats.data.items || [];
     const channel = channelResponse.data.items?.[0] || {};
-    const isLive = videosResponse.data.items.some(v => v.snippet.liveBroadcastContent === 'live');
-    const liveVideo = videosResponse.data.items.find(v => v.snippet.liveBroadcastContent === 'live');
-    
-    const videos = videosResponse.data.items.map(video => {
-      const stats = videoStats.data.items.find(v => v.id === video.id.videoId) || {};
-      const isLiveVideo = video.snippet.liveBroadcastContent === 'live';
-      const isUpcoming = video.snippet.liveBroadcastContent === 'upcoming';
-      
+
+    const isLive = videoItems.some(
+      video => video.snippet?.liveBroadcastContent === "live"
+    );
+
+    const liveVideo = videoItems.find(
+      video => video.snippet?.liveBroadcastContent === "live"
+    );
+
+    const videos = videoItems.map(video => {
+      const videoId = video.id?.videoId;
+
+      const stats =
+        statsItems.find(item => item.id === videoId) || {};
+
+      const snippet = video.snippet || {};
+
       return {
-        id: video.id.videoId,
-        title: video.snippet.title,
-        description: video.snippet.description,
-        thumbnail: video.snippet.thumbnails.high?.url || video.snippet.thumbnails.medium?.url,
-        publishedAt: video.snippet.publishedAt,
-        views: parseInt(stats.statistics?.viewCount || 0),
-        likes: parseInt(stats.statistics?.likeCount || 0),
-        comments: parseInt(stats.statistics?.commentCount || 0),
-        isLive: isLiveVideo,
-        isUpcoming: isUpcoming
+        id: videoId,
+        title: snippet.title,
+        description: snippet.description,
+        thumbnail:
+          snippet.thumbnails?.high?.url ||
+          snippet.thumbnails?.medium?.url ||
+          snippet.thumbnails?.default?.url,
+        publishedAt: snippet.publishedAt,
+        views: Number(stats.statistics?.viewCount || 0),
+        likes: Number(stats.statistics?.likeCount || 0),
+        comments: Number(stats.statistics?.commentCount || 0),
+        isLive: snippet.liveBroadcastContent === "live",
+        isUpcoming: snippet.liveBroadcastContent === "upcoming"
       };
     });
-    
-    res.json({
+
+    const responseData = {
       success: true,
+
       channel: {
         name: channel.snippet?.title || "ZUCA Channel",
-        subscribers: parseInt(channel.statistics?.subscriberCount || 0),
-        totalViews: parseInt(channel.statistics?.viewCount || 0),
-        totalVideos: parseInt(channel.statistics?.videoCount || 0),
+        subscribers: Number(channel.statistics?.subscriberCount || 0),
+        totalViews: Number(channel.statistics?.viewCount || 0),
+        totalVideos: Number(channel.statistics?.videoCount || 0),
         thumbnail: channel.snippet?.thumbnails?.default?.url,
         description: channel.snippet?.description
       },
-      isLive: isLive,
-      liveVideo: liveVideo ? {
-        id: liveVideo.id.videoId,
-        title: liveVideo.snippet.title,
-        thumbnail: liveVideo.snippet.thumbnails.high?.url
-      } : null,
-      videos: videos,
+
+      isLive,
+
+      liveVideo: liveVideo
+        ? {
+            id: liveVideo.id.videoId,
+            title: liveVideo.snippet.title,
+            thumbnail:
+              liveVideo.snippet.thumbnails?.high?.url ||
+              liveVideo.snippet.thumbnails?.medium?.url
+          }
+        : null,
+
+      videos,
       lastUpdated: new Date().toISOString()
-    });
-    
+    };
+
+    // Save successful response
+    const now = Date.now();
+
+    youtubeLatestCache.data = responseData;
+    youtubeLatestCache.expiresAt = now + YOUTUBE_LATEST_TTL;
+    youtubeLatestCache.staleUntil = now + YOUTUBE_STALE_TTL;
+
+    console.log("YouTube latest videos cache refreshed successfully.");
+
+    return responseData;
+  })();
+
+  try {
+    return await youtubeLatestCache.refreshing;
+  } finally {
+    youtubeLatestCache.refreshing = null;
+  }
+}
+
+// Public route
+app.get("/api/youtube/latest", async (req, res) => {
+  try {
+    const now = Date.now();
+
+    // 1. Return fresh cache immediately
+    if (
+      youtubeLatestCache.data &&
+      now < youtubeLatestCache.expiresAt
+    ) {
+      return res.json(youtubeLatestCache.data);
+    }
+
+    // 2. Return stale cache while refreshing in background
+    if (
+      youtubeLatestCache.data &&
+      now < youtubeLatestCache.staleUntil
+    ) {
+      res.json(youtubeLatestCache.data);
+
+      refreshYoutubeLatest().catch(error => {
+        console.error(
+          "YouTube background refresh failed:",
+          error.response?.status || error.message
+        );
+      });
+
+      return;
+    }
+
+    // 3. No usable cache: fetch from YouTube
+    const data = await refreshYoutubeLatest();
+
+    return res.json(data);
+
   } catch (error) {
-    console.error("Error fetching YouTube videos:", error);
-    res.status(500).json({ error: error.message });
+    console.error(
+      "YouTube latest error:",
+      error.response?.status || error.message
+    );
+
+    // 4. Emergency fallback to previously cached data
+    if (youtubeLatestCache.data) {
+      return res.json(youtubeLatestCache.data);
+    }
+
+    return res.status(503).json({
+      success: false,
+      error: "YouTube is temporarily unavailable. Please try again later.",
+      videos: [],
+      isLive: false,
+      liveVideo: null
+    });
   }
 });
 
