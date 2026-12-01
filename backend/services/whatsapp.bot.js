@@ -3,7 +3,10 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestWaWebVersion
+  fetchLatestWaWebVersion,
+  initAuthCreds,
+  BufferJSON,
+  proto
 } = require('@whiskeysockets/baileys');
 const { Boom } = require('@hapi/boom');
 const QRCode = require('qrcode');
@@ -35,6 +38,8 @@ class WhatsAppBot {
     this.botLid = null;
     // ✅ Enable database auth
     this.useDatabaseAuth = true;
+    this.authWriteQueue = Promise.resolve();
+    this.allowNewDatabaseAuth = false;
     // Conversation memory
 this.chatMemory = new Map();
 this.maxMemoryMessages = 20;
@@ -80,108 +85,258 @@ this.maxMemoryMessages = 20;
     return cleaned;
   } 
 
-    // =============================================
-  // 💾 SAVE CREDS TO DATABASE (SAVE EVERYTHING)
+  
+  // =============================================
+  // 🔐 DATABASE AUTHENTICATION HELPERS
+  // =============================================
+
+  getAuthDatabaseKey(filename) {
+    return `wa_auth:${filename}`;
+  }
+
+  fixAuthFileName(filename) {
+    return filename.replace(/\//g, '__').replace(/:/g, '-');
+  }
+
+  // =============================================
+  // 📥 LOAD BAILEYS AUTH FROM POSTGRESQL
+  // =============================================
+  async getDatabaseAuthState() {
+    const credsKey = this.getAuthDatabaseKey('creds.json');
+
+    let record = await prisma.whatsAppAuth.findUnique({
+      where: { key: credsKey }
+    });
+
+    let creds;
+
+    if (record?.value) {
+      creds = JSON.parse(record.value, BufferJSON.reviver);
+    } else {
+      if (!this.allowNewDatabaseAuth) {
+        throw new Error(
+          'WhatsApp credentials are missing from PostgreSQL. Refusing to create a new session automatically.'
+        );
+      }
+
+      console.log('🆕 Initializing a deliberately requested new WhatsApp session.');
+
+      creds = initAuthCreds();
+
+      await prisma.whatsAppAuth.upsert({
+        where: { key: credsKey },
+        update: {
+          value: JSON.stringify(creds, BufferJSON.replacer)
+        },
+        create: {
+          key: credsKey,
+          value: JSON.stringify(creds, BufferJSON.replacer)
+        }
+      });
+
+      this.allowNewDatabaseAuth = false;
+    }
+
+   if (!creds || !creds.noiseKey || !creds.registrationId) {
+  throw new Error('WhatsApp database credentials are incomplete.');
+}
+
+    const state = {
+      creds,
+
+      keys: {
+        get: async (type, ids) => {
+          const result = {};
+
+          if (!ids.length) return result;
+
+          const databaseKeys = ids.map(id =>
+            this.getAuthDatabaseKey(
+              this.fixAuthFileName(`${type}-${id}.json`)
+            )
+          );
+
+          const records = await prisma.whatsAppAuth.findMany({
+            where: {
+              key: { in: databaseKeys }
+            }
+          });
+
+          const recordMap = new Map(
+            records.map(item => [item.key, item.value])
+          );
+
+          for (const id of ids) {
+            const key = this.getAuthDatabaseKey(
+              this.fixAuthFileName(`${type}-${id}.json`)
+            );
+
+            const value = recordMap.get(key);
+
+            if (value) {
+              let parsed = JSON.parse(value, BufferJSON.reviver);
+
+              if (type === 'app-state-sync-key') {
+                parsed = proto.Message.AppStateSyncKeyData.fromObject(parsed);
+              }
+
+              result[id] = parsed;
+            }
+          }
+
+          return result;
+        },
+
+        set: async (data) => {
+          this.authWriteQueue = this.authWriteQueue.then(async () => {
+            for (const [type, entries] of Object.entries(data)) {
+              for (const [id, value] of Object.entries(entries)) {
+                const key = this.getAuthDatabaseKey(
+                  this.fixAuthFileName(`${type}-${id}.json`)
+                );
+
+                if (value === null || value === undefined) {
+                  await prisma.whatsAppAuth.deleteMany({
+                    where: { key }
+                  });
+                } else {
+                  await prisma.whatsAppAuth.upsert({
+                    where: { key },
+                    update: {
+                      value: JSON.stringify(value, BufferJSON.replacer)
+                    },
+                    create: {
+                      key,
+                      value: JSON.stringify(value, BufferJSON.replacer)
+                    }
+                  });
+                }
+              }
+            }
+          });
+
+          return this.authWriteQueue;
+        }
+      }
+    };
+
+    console.log('✅ WhatsApp authentication loaded from PostgreSQL.');
+
+    return {
+      state,
+
+      saveCreds: async () => {
+        this.authWriteQueue = this.authWriteQueue.then(async () => {
+          await prisma.whatsAppAuth.upsert({
+            where: { key: credsKey },
+            update: {
+              value: JSON.stringify(state.creds, BufferJSON.replacer)
+            },
+            create: {
+              key: credsKey,
+              value: JSON.stringify(state.creds, BufferJSON.replacer)
+            }
+          });
+        });
+
+        return this.authWriteQueue;
+      }
+    };
+  }
+
+  // =============================================
+  // 💾 SAVE CREDS TO DATABASE
   // =============================================
   async saveCredsToDatabase(creds) {
     try {
-      // ✅ Save ALL creds - NO FILTERING
-      // Just stringify the entire creds object
-      const fullCredsJson = JSON.stringify(creds);
-      
-      await prisma.WhatsAppAuth.upsert({ 
-        where: { key: 'whatsapp_creds' },
-        update: { 
-          value: fullCredsJson,
-          updatedAt: new Date()
+      const key = this.getAuthDatabaseKey('creds.json');
+
+      await prisma.whatsAppAuth.upsert({
+        where: { key },
+        update: {
+          value: JSON.stringify(creds, BufferJSON.replacer)
         },
-        create: { 
-          key: 'whatsapp_creds', 
-          value: fullCredsJson 
+        create: {
+          key,
+          value: JSON.stringify(creds, BufferJSON.replacer)
         }
       });
-      console.log(`✅ Full creds saved to database (${fullCredsJson.length} characters)`);
+
       return true;
     } catch (error) {
-      console.error('❌ Failed to save creds to database:', error.message);
+      console.error('❌ Failed to save credentials:', error.message);
       return false;
     }
   }
-  
 
   // =============================================
   // 📥 LOAD CREDS FROM DATABASE
   // =============================================
   async loadCredsFromDatabase() {
     try {
-      const record = await prisma.WhatsAppAuth.findUnique({
-        where: { key: 'whatsapp_creds' }
-      });
-      if (record && record.value) {
-        const parsed = JSON.parse(record.value);
-        
-        // ✅ Check if we have the required encryption keys
-        if (parsed.noiseKey && parsed.registrationId && parsed.me) {
-          console.log(`✅ Full creds loaded from database (${record.value.length} chars)`);
-          return parsed;
-        } else {
-          console.log('⚠️ Creds in database are incomplete, clearing...');
-          await this.clearCreds();
-          return null;
+      const record = await prisma.whatsAppAuth.findUnique({
+        where: {
+          key: this.getAuthDatabaseKey('creds.json')
         }
-      }
-      console.log('ℹ️ No saved creds found in database');
-      return null;
+      });
+
+      if (!record?.value) return null;
+
+      return JSON.parse(record.value, BufferJSON.reviver);
     } catch (error) {
-      console.error('❌ Failed to load creds from database:', error.message);
+      console.error('❌ Failed to load credentials:', error.message);
       return null;
     }
   }
 
-
   // =============================================
-// 🔄 RESTORE CREDS FROM DATABASE TO FILE
-// =============================================
-async restoreCredsFromDatabase() {
-  try {
-    const creds = await this.loadCredsFromDatabase();
-    
-    if (creds) {
-      // Ensure auth folder exists
+  // 🔄 RESTORE CREDS FROM DATABASE TO FILE
+  // =============================================
+  async restoreCredsFromDatabase() {
+    try {
+      const creds = await this.loadCredsFromDatabase();
+
+      if (!creds) return false;
+
       if (!fs.existsSync(this.authFolder)) {
         fs.mkdirSync(this.authFolder, { recursive: true });
       }
-      
-      // Write creds to file
+
       const credsPath = path.join(this.authFolder, 'creds.json');
-      fs.writeFileSync(credsPath, JSON.stringify(creds, null, 2));
-      console.log(`✅ Creds restored from database (${JSON.stringify(creds).length} chars)`);
+
+      fs.writeFileSync(
+        credsPath,
+        JSON.stringify(creds, BufferJSON.replacer, 2)
+      );
+
       return true;
-    } else {
-      console.log('ℹ️ No creds in database to restore');
+    } catch (error) {
+      console.error('❌ Failed to restore credentials:', error.message);
       return false;
     }
+  }
+
+
+ 
+ // =============================================
+// 🗑️ CLEAR DATABASE AUTH
+// =============================================
+async clearCreds() {
+  try {
+    await prisma.whatsAppAuth.deleteMany({
+      where: {
+        key: { startsWith: 'wa_auth:' }
+      }
+    });
+
+    console.log('🗑️ Active WhatsApp database session cleared');
+    return true;
   } catch (error) {
-    console.error('❌ Failed to restore creds:', error.message);
+    console.error('❌ Failed to clear database auth:', error.message);
     return false;
   }
 }
 
-    // =============================================
-  // 🗑️ CLEAR CREDS FROM DATABASE
-  // =============================================
-  async clearCreds() {
-    try {
-      await prisma.WhatsAppAuth.deleteMany({
-        where: { key: 'whatsapp_creds' }
-      });
-      console.log('🗑️ Creds cleared from database');
-      return true;
-    } catch (error) {
-      console.error('❌ Failed to clear creds:', error.message);
-      return false;
-    }
-  }
 
 
   // =============================================
@@ -355,59 +510,23 @@ async connect() {
   try {
     await this.loadConfig();
     
-    console.log('🔌 Connecting to WhatsApp...');
+   console.log('🔌 Connecting to WhatsApp...');
 
-    //await this.restoreCredsFromDatabase(); 
-    
-    // ✅ Ensure auth folder exists
-    if (!fs.existsSync(this.authFolder)) {
-      fs.mkdirSync(this.authFolder, { recursive: true });
-      console.log('📁 Auth folder created');
-    }
+//await this.restoreCredsFromDatabase();
 
-    // ✅ USE FILE-BASED AUTH (RELIABLE)
-    const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
-    
-    // ✅ Save to database as backup - read from file directly
-  let saveToDbQueue = Promise.resolve();
+// ✅ USE POSTGRESQL DATABASE AUTH
+if (!this.useDatabaseAuth) {
+  throw new Error('Database authentication is disabled.');
+}
 
-const saveToDb = (creds) => {
-  saveToDbQueue = saveToDbQueue
-    .then(async () => {
-      const credsPath = path.join(this.authFolder, 'creds.json');
+const { state, saveCreds } = await this.getDatabaseAuthState();
 
-      if (!fs.existsSync(credsPath)) {
-        console.log('⚠️ Credentials file not found. Skipping backup.');
-        return;
-      }
-
-      let fileCreds;
-
-      try {
-        const rawCreds = fs.readFileSync(credsPath, 'utf8');
-        fileCreds = JSON.parse(rawCreds);
-      } catch (error) {
-        console.error('⚠️ Credentials file read failed:', error.message);
-        return;
-      }
-
-      const saved = await this.saveCredsToDatabase(fileCreds);
-
-      if (saved) {
-        console.log('💾 Credentials backed up successfully');
-      }
-    })
-    .catch(error => {
-      console.error('❌ Credentials backup failed:', error.message);
-    });
-
-  return saveToDbQueue;
-};
-
-   
 let version;
 
 const configuredVersion = process.env.WA_WEB_VERSION?.trim();
+
+   
+
 
 if (configuredVersion) {
   version = configuredVersion.split('.').map(Number);
@@ -451,19 +570,17 @@ if (configuredVersion) {
 
 this.sock = socket;
 
-    // ✅ Listen for creds updates - save to both file and database
-socket.ev.on('creds.update', async (creds) => {
+    // ✅ SAVE WHATSAPP CREDENTIALS TO POSTGRESQL
+socket.ev.on('creds.update', async () => {
   if (this.sock !== socket) return;
 
   try {
-    await saveCreds(creds);
-
-    if (this.sock !== socket) return;
-
-    await saveToDb(creds);
-
+    await saveCreds();
   } catch (error) {
-    console.error('❌ Error saving credentials:', error.message);
+    console.error(
+      '❌ Error saving credentials to PostgreSQL:',
+      error.message
+    );
   }
 });
 
@@ -571,20 +688,45 @@ if (statusCode === 408) {
   return;
 }
         
-        // ✅ Conflict - wait longer with exponential backoff
-        if (statusCode === 440 || statusCode === 409) {
-          console.log('⚠️ Conflict detected - waiting before reconnecting...');
-          this.reconnectAttempts++;
-          const delay = Math.min(10000 * Math.pow(2, this.reconnectAttempts), 120000);
-          console.log(`⏳ Waiting ${delay/1000}s before retry (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
-         this.isConnected = false;
+       // ✅ Conflict - reconnect with a maximum retry limit
+if (statusCode === 440 || statusCode === 409) {
 
-setTimeout(() => {
-  this.isConnecting = false;
-  this.connect();
-}, delay);
-          return;
-        }
+  if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+    this.connectionStatus = 'error';
+    this.lastError = 'Maximum conflict reconnection attempts reached';
+    this.isConnected = false;
+    this.isConnecting = false;
+
+    await this.updateStatus('error');
+
+    console.log('❌ Maximum conflict reconnection attempts reached.');
+    return;
+  }
+
+  this.reconnectAttempts++;
+
+  const delay = Math.min(
+    10000 * Math.pow(2, this.reconnectAttempts),
+    120000
+  );
+
+  console.log(
+    `⏳ Conflict detected. Retrying in ${delay / 1000}s ` +
+    `(attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`
+  );
+
+  this.connectionStatus = 'reconnecting';
+  this.isConnected = false;
+
+  await this.updateStatus('reconnecting');
+
+  setTimeout(() => {
+    this.isConnecting = false;
+    this.connect();
+  }, delay);
+
+  return;
+}
         
         if (statusCode === DisconnectReason.loggedOut) {
           this.connectionStatus = 'logged_out';
@@ -711,14 +853,6 @@ setTimeout(() => {
         await this.loadActiveGroupsFromDatabase();
         await this.syncAllGroups();
 
-        setTimeout(async () => {
-  try {
-    await saveToDb(state.creds);
-    console.log('💾 Initial credentials backup completed');
-  } catch (error) {
-    console.error('❌ Initial credentials backup failed:', error.message);
-  }
-}, 3000);
         
         await this.updateStatus('connected');
         
@@ -784,28 +918,16 @@ setTimeout(() => {
     }
   }
 
-  // =============================================
+  /// =============================================
 // 🧹 CLEANUP AUTH
 // =============================================
 cleanupAuth() {
   try {
-    // Clean file-based auth (if any)
-    if (fs.existsSync(this.authFolder)) {
-      fs.rmSync(this.authFolder, { recursive: true, force: true });
-      console.log('🧹 Auth folder cleaned up');
-    }
-    
-    // ✅ Also clear database auth
-    if (this.useDatabaseAuth) {
-      prisma.WhatsAppAuth.deleteMany({
-        where: { key: 'whatsapp_creds' }
-      }).then(() => {
-        console.log('🧹 Database auth cleaned up');
-      }).catch((error) => {
-        console.error('❌ Failed to clear database auth:', error.message);
-      });
-    }
-    
+    // Preserve all saved WhatsApp authentication files
+    // and PostgreSQL session records.
+    console.log('🛡️ Persisted WhatsApp authentication preserved');
+
+    // Clear temporary in-memory data only
     this.qrCode = null;
     this.qrCodeBase64 = null;
     this.botNumber = null;
@@ -814,6 +936,7 @@ cleanupAuth() {
     this.activeGroups = [];
     this.groupsCache = null;
     this.groupsCacheTime = null;
+
   } catch (error) {
     console.error('❌ Cleanup error:', error.message);
   }
@@ -2039,42 +2162,58 @@ async editMessage(groupId, messageId, newText) {
     return await this.getGroups();
   }
 
-  // =============================================
-  // 🔄 GENERATE NEW QR CODE
-  // =============================================
-  async generateNewQR() {
-    try {
-      if (this.sock) {
-        await this.disconnect();
-      }
-      
-      this.cleanupAuth();
-      
-      this.isConnected = false;
-      this.isConnecting = false;
-      this.qrCode = null;
-      this.qrCodeBase64 = null;
-      this.connectionStatus = 'disconnected';
-      this.botNumber = null;
-      this.botLid = null;
-      this.groups = [];
-      this.activeGroups = [];
-      this.reconnectAttempts = 0;
-      
-      await this.connect();
-      
-      let attempts = 0;
-      while (!this.qrCode && attempts < 20) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        attempts++;
-      }
-      
-      return this.qrCode;
-    } catch (error) {
-      console.error('❌ Generate QR error:', error);
-      throw error;
+ // =============================================
+// 🔄 GENERATE NEW QR CODE
+// =============================================
+async generateNewQR() {
+  try {
+    console.log('🔄 Preparing a fresh WhatsApp session...');
+
+    if (this.sock) {
+      await this.disconnect();
     }
+
+    // Clear old database authentication only because
+    // the user explicitly requested a new QR session.
+    if (this.useDatabaseAuth) {
+      const cleared = await this.clearCreds();
+
+      if (!cleared) {
+        throw new Error('Could not clear the previous WhatsApp session.');
+      }
+
+      this.allowNewDatabaseAuth = true;
+    }
+
+    this.cleanupAuth();
+
+    this.isConnected = false;
+    this.isConnecting = false;
+    this.qrCode = null;
+    this.qrCodeBase64 = null;
+    this.connectionStatus = 'disconnected';
+    this.botNumber = null;
+    this.botLid = null;
+    this.groups = [];
+    this.activeGroups = [];
+    this.reconnectAttempts = 0;
+
+    await this.connect();
+
+    let attempts = 0;
+
+    while (!this.qrCode && attempts < 20) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      attempts++;
+    }
+
+    return this.qrCode;
+
+  } catch (error) {
+    console.error('❌ Generate QR error:', error);
+    throw error;
   }
+}
 
   // =============================================
   // 🔄 RESET BOT
@@ -2108,12 +2247,15 @@ async editMessage(groupId, messageId, newText) {
       });
       
       // ✅ Also clear WhatsApp auth from database
-      if (this.useDatabaseAuth) {
-        await prisma.WhatsAppAuth.deleteMany({
-          where: { key: 'whatsapp_creds' }
-        });
-        console.log('🗑️ WhatsApp auth cleared from database');
-      }
+     if (this.useDatabaseAuth) {
+  const cleared = await this.clearCreds();
+
+  if (!cleared) {
+    throw new Error('Failed to clear WhatsApp database authentication.');
+  }
+
+  this.allowNewDatabaseAuth = true;
+}
       
       console.log('✅ Bot reset complete');
       return true;
