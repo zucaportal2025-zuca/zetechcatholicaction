@@ -924,7 +924,7 @@ cleanupAuth() {
   if (!this.sock || !this.isConnected) {
     throw new Error('Bot is not connected to WhatsApp');
   }
-const socket = this.sock;
+
 if (!this.sock || !this.isConnected) {
   throw new Error('WhatsApp is not connected. Please wait for reconnection.');
 }
