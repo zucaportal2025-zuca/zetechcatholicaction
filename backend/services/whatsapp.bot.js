@@ -385,18 +385,38 @@ async connect() {
       }
     };
 
-   const {
-  version,
-  isLatest,
-  error: versionError
-} = await fetchLatestWaWebVersion();
+   
+let version;
 
-console.log('📱 WhatsApp Web version:', version?.join('.'));
-console.log('📱 Is latest version:', isLatest);
+const configuredVersion = process.env.WA_WEB_VERSION?.trim();
 
-if (versionError) {
-  console.error('❌ WhatsApp version fetch failed:', versionError);
+if (configuredVersion) {
+  version = configuredVersion.split('.').map(Number);
+
+  if (
+    version.length !== 3 ||
+    version.some(part => !Number.isInteger(part) || part < 0)
+  ) {
+    throw new Error(`Invalid WA_WEB_VERSION: ${configuredVersion}`);
+  }
+
+  console.log('📱 WhatsApp Web version:', version.join('.'));
+  console.log('📱 Version source: Render environment variable');
+
+} else {
+  console.log('⚠️ WA_WEB_VERSION not configured. Fetching latest version...');
+
+  const result = await fetchLatestWaWebVersion();
+  version = result.version;
+
+  console.log('📱 WhatsApp Web version:', version.join('.'));
+  console.log('📱 Is latest version:', result.isLatest);
+
+  if (result.error) {
+    console.error('❌ WhatsApp version fetch failed:', result.error);
+  }
 }
+
 
     // ✅ Create socket with file-based auth
    const socket = makeWASocket({
