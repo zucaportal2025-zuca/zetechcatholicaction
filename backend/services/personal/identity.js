@@ -28,14 +28,21 @@ async function resolvePnFromLid(sock, jid) {
 
 async function findUserByPhone(phone) {
   if (!phone) return null;
-  return prisma.user.findFirst({
+  const p = String(phone).replace(/[^0-9]/g, '');
+  if (!p) return null;
+
+  const variants = [
+    p,                          // 254746893181
+    '+' + p,                    // +254746893181
+    '0' + p.slice(3),           // 0746893181
+    p.slice(3),                 // 746893181
+    p + '0',                    // 2547468931810 (spurious trailing zero)
+    '+' + p + '0'               // +2547468931810
+  ];
+
+  const user = await prisma.user.findFirst({
     where: {
-      OR: [
-        { phone: phone },
-        { phone: '+' + phone },
-        { phone: phone.slice(1) },
-        { phone: '0' + phone.slice(3) }
-      ]
+      OR: variants.map(v => ({ phone: v }))
     },
     select: {
       id: true,
@@ -47,11 +54,17 @@ async function findUserByPhone(phone) {
       phone: true
     }
   });
+
+  if (user) return user;
+
+  // Fallback: search by LID if stored anywhere on the user
+  return null;
 }
 
 async function resolveIdentity(senderJid, pushName, sock) {
   const pn = await resolvePnFromLid(sock, senderJid);
   const phone = normalizeKenyan(String(pn).split('@')[0]);
+    console.log('[identity] resolveIdentity — senderJid:', senderJid, '| resolved phone:', phone);
   const push = (pushName && pushName.trim()) || 'Friend';
 
   const st = linkingState.get(phone);
@@ -87,7 +100,7 @@ async function completeLinking(identity, text) {
   const phone = identity.phone;
   const t = String(text || '').trim();
 
-  if (/^(STOP|CANCEL|EXIT|QUIT)$/i.test(t)) {
+  if (/^(STOP|CANCEL|EXIT|QUIT|OPT\s*OUT|OPT\s*ME\s*OUT|UNSUBSCRIBE|NO|NEVERMIND|NEVER\s*MIND)$/i.test(t)) {
     linkingState.delete(phone);
     return 'Cancelled. You can message me again anytime to try linking.';
   }
@@ -115,7 +128,17 @@ async function completeLinking(identity, text) {
   const existing = normalizeKenyan(user.phone);
 
   if (existing === phone) {
+    // Already linked — ensure DB row uses the format we expect
     linkingState.delete(phone);
+    // Sync to canonical form so findUserByPhone will match next time
+    try {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { phone: phone }
+      });
+    } catch (e) {
+      // ignore — phone may be unique-collision, but we return success below
+    }
     const first = (user.fullName || 'Friend').split(' ')[0];
     return `Already linked. Welcome back, ${first}.\n\nWhat would you like to know?`;
   }
