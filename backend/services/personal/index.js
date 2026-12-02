@@ -226,7 +226,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
 
     if (identity.state === 'awaiting_membership') {
       const reply = await completeLinking(identity, text);
-      if (identity.linked || !identity.linked) clearMemory(from);
+      clearMemory(from);
       return safeSend(bot, from, reply);
     }
 
@@ -252,7 +252,6 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       pushName: identity.pushName
     };
 
-    // ===== FORCED TOOL DETECTION =====
     const forced = detectForcedTool(text);
     if (forced) {
       console.log('[personal] forced tool:', forced.name, forced.args);
@@ -269,27 +268,22 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
         }
         await saveMemory(from, text, caption);
         return;
-      } else if (toolResult?.message) {
-        reply = toolResult.message;
       }
 
-      let reply = toolResult?.message || 'I could not fetch that right now.';
-
-      if (!reply || reply.trim().length < 2) {
-        reply = 'I could not find that information. Please check the portal for details.';
+      let forcedReply = toolResult?.message || 'I could not fetch that right now.';
+      if (!forcedReply || forcedReply.trim().length < 2) {
+        forcedReply = 'I could not find that information. Please check the portal for details.';
       }
-
-      reply = cleanReply(reply);
-      await saveMemory(from, text, reply);
-      return safeSend(bot, from, reply);
+      forcedReply = cleanReply(forcedReply);
+      await saveMemory(from, text, forcedReply);
+      return safeSend(bot, from, forcedReply);
     }
-    // ===== END FORCED TOOL =====
 
     const messages = buildDMPrompt(identity, history, text);
 
     let ai = await callAI(messages, userContext, mode);
     if (!ai) {
-      return safeSend(bot, from, `I could not process that right now. Please try again in a moment.\n\nPortal: https://www.zetechcatholicaction.com/dashboard`);
+      return safeSend(bot, from, 'I could not process that right now. Please try again in a moment.');
     }
 
     let reply = ai.content || '';
@@ -299,13 +293,15 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
 
       if (toolResult?.sendDocument) {
         const doc = toolResult.sendDocument;
+        const caption = toolResult.message || 'Here is your document.';
         try {
-          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype);
+          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
         } catch (err) {
           console.error('[personal] document send failed:', err.message);
           return safeSend(bot, from, 'Could not send that file right now. Please try again.');
         }
-        reply = toolResult.message || 'Here is your document.';
+        await saveMemory(from, text, caption);
+        return;
       } else if (toolResult?.message) {
         reply = toolResult.message;
       }
@@ -313,21 +309,20 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
 
     if (!reply || reply.trim().length < 2) {
       if (wantsPrivateData(text)) {
-        reply = `I did not find that data. Please check the portal: https://www.zetechcatholicaction.com/dashboard`;
+        reply = 'I did not find that data. Please check the portal: https://www.zetechcatholicaction.com/dashboard';
       } else {
-        reply = `How can I help you today?`;
+        reply = 'How can I help you today?';
       }
     }
 
     reply = cleanReply(reply);
-
     await saveMemory(from, text, reply);
     await safeSend(bot, from, reply);
 
   } catch (err) {
     console.error('[personal] handler error:', err.message);
     try {
-      await safeSend(bot, from, `Something went wrong. Please try again.`);
+      await safeSend(bot, from, 'Something went wrong. Please try again.');
     } catch (_) {}
   }
 }
