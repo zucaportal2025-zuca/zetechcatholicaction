@@ -642,8 +642,7 @@ router.get("/public-team", async (req, res) => {
     const assignments = await prisma.executive.findMany({
       where: { isActive: true },
       include: {
-        user: { select: { fullName: true, profileImage: true } },
-        position: { select: { id: true, title: true, category: true, level: true, parentId: true } },
+        user: { select: { fullName: true, profileImage: true, phone: true, email: true } },        position: { select: { id: true, title: true, category: true, level: true, parentId: true } },
       },
     });
 
@@ -654,7 +653,9 @@ router.get("/public-team", async (req, res) => {
       role: a.position?.title || "Member",
       category: a.position?.category || "general",
       level: a.position?.level ?? 0,
-      profileImage: a.user?.profileImage || null,
+            profileImage: a.user?.profileImage || null,
+      phone: a.customPhone || a.user?.phone || null,
+      email: a.customEmail || a.user?.email || null,
     }));
 
     res.json({ success: true, team, total: team.length });
