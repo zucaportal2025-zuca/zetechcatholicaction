@@ -635,4 +635,33 @@ router.get("/users", authenticate, requireAdmin, async (req, res) => {
   }
 });
 
+
+
+router.get("/public-team", async (req, res) => {
+  try {
+    const assignments = await prisma.executive.findMany({
+      where: { isActive: true },
+      include: {
+        user: { select: { fullName: true, profileImage: true } },
+        position: { select: { id: true, title: true, category: true, level: true, parentId: true } },
+      },
+    });
+
+    const team = assignments.map((a) => ({
+      id: a.id,
+      positionId: a.positionId,
+      name: a.user?.fullName || "Unknown",
+      role: a.position?.title || "Member",
+      category: a.position?.category || "general",
+      level: a.position?.level ?? 0,
+      profileImage: a.user?.profileImage || null,
+    }));
+
+    res.json({ success: true, team, total: team.length });
+  } catch (error) {
+    console.error("GET /api/executive/public-team failed:", error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 module.exports = router;
