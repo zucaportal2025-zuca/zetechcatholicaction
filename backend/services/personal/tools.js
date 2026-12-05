@@ -178,7 +178,7 @@ async function runPersonalTool(name, args, identity) {
             textSummary += `You have no attendance recorded for this semester yet.\n`;
           }
 
-          // 7. Return the document and the text summary to WhatsApp
+          // 7. Return the document and the text summary to WhatsApp  
           return {
             message: textSummary,
             sendDocument: {
