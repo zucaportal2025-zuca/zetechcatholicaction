@@ -51,7 +51,6 @@ router.get("/all", async (req, res) => {
     const currentSemester = await getCurrentSemester(prisma);
     const semesters = await getAllSemesters(prisma);
     
-    // Mark which one is current
     const semestersWithStatus = semesters.map(semester => ({
       ...semester,
       isCurrent: currentSemester && semester.id === currentSemester.id,
@@ -74,7 +73,6 @@ router.put("/:scheduleId/activate", authenticate, requireAdmin, async (req, res)
   try {
     const { scheduleId } = req.params;
     
-    // Check if schedule exists
     const schedule = await prisma.schedule.findUnique({
       where: { id: scheduleId }
     });
@@ -87,13 +85,11 @@ router.put("/:scheduleId/activate", authenticate, requireAdmin, async (req, res)
       return res.status(400).json({ error: "Schedule must be published first" });
     }
     
-    // Deactivate all other schedules
     await prisma.schedule.updateMany({
       where: { isActiveSemester: true },
       data: { isActiveSemester: false }
     });
     
-    // Activate this schedule
     const updated = await prisma.schedule.update({
       where: { id: scheduleId },
       data: { isActiveSemester: true }
@@ -135,7 +131,6 @@ router.post("/:scheduleId/send-reports", authenticate, requireAdmin, async (req,
   try {
     const { scheduleId } = req.params;
     
-    // Get the semester schedule
     const semester = await prisma.schedule.findUnique({
       where: { id: scheduleId }
     });
@@ -144,13 +139,11 @@ router.post("/:scheduleId/send-reports", authenticate, requireAdmin, async (req,
       return res.status(404).json({ error: "Semester not found" });
     }
     
-    // Send reports in background
     res.json({
       success: true,
       message: `Sending semester reports for "${semester.title}" in the background. Users will receive emails with their reports.`
     });
     
-    // Process in background (don't await)
     sendSemesterReportsToAll(semester).then(result => {
       console.log(`📊 Semester reports completed: ${result.successCount} sent, ${result.failCount} failed`);
     }).catch(error => {
@@ -168,7 +161,6 @@ router.get("/:scheduleId/report/:userId", authenticate, async (req, res) => {
   try {
     const { scheduleId, userId } = req.params;
     
-    // Check if user is accessing their own report or is admin
     const isOwnReport = req.user.userId === userId;
     const isAdmin = req.user.role === 'admin' || req.user.specialRole === 'secretary';
     
@@ -176,7 +168,6 @@ router.get("/:scheduleId/report/:userId", authenticate, async (req, res) => {
       return res.status(403).json({ error: "Access denied. You can only view your own report." });
     }
     
-    // Get semester
     const semester = await prisma.schedule.findUnique({
       where: { id: scheduleId }
     });
@@ -185,7 +176,6 @@ router.get("/:scheduleId/report/:userId", authenticate, async (req, res) => {
       return res.status(404).json({ error: "Semester not found" });
     }
     
-    // Get user's attendance data for the semester
     const attendanceData = await prisma.attendanceEntry.findMany({
       where: {
         userId: userId,
@@ -208,15 +198,30 @@ router.get("/:scheduleId/report/:userId", authenticate, async (req, res) => {
       orderBy: { signTime: 'desc' }
     });
     
-    // Get eligible meetings (for missed meetings)
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { jumuiaId: true }
     });
     
-    const isExecutive = await prisma.executive.findFirst({
-      where: { userId: userId, isActive: true }
+    // ==========================================
+    // FIX: CHECK IF THEY ATTENDED AN EXEC MEETING
+    // ==========================================
+    const semesterEnd = new Date(semester.endDate);
+    const wasExecutive = await prisma.executive.findFirst({
+      where: { 
+        userId: userId,
+        assignedAt: { lte: semesterEnd }
+      }
     });
+
+    const attendedExecMeeting = await prisma.attendanceEntry.findFirst({
+      where: {
+        userId: userId,
+        sheet: { isExecutiveOnly: true }
+      }
+    });
+
+    const isExecutive = !!(wasExecutive || attendedExecMeeting);
     
     const eligibleSheets = await prisma.attendanceSheet.findMany({
       where: {
@@ -245,7 +250,6 @@ router.get("/:scheduleId/report/:userId", authenticate, async (req, res) => {
       attended: attendedSheetIds.has(sheet.id)
     }));
     
-    // Generate report
     const reportData = await generateUserSemesterReport(userId, semester, allMeetings);
     
     if (!reportData) {
@@ -268,7 +272,6 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
   try {
     const { scheduleId, userId } = req.params;
     
-    // Check access
     const isOwnReport = req.user.userId === userId;
     const isAdmin = req.user.role === 'admin' || req.user.specialRole === 'secretary';
     
@@ -276,7 +279,6 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
       return res.status(403).json({ error: "Access denied. You can only download your own report." });
     }
     
-    // Get semester
     const semester = await prisma.schedule.findUnique({
       where: { id: scheduleId }
     });
@@ -285,7 +287,6 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
       return res.status(404).json({ error: "Semester not found" });
     }
     
-    // Get user's attendance data
     const attendanceData = await prisma.attendanceEntry.findMany({
       where: {
         userId: userId,
@@ -308,15 +309,30 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
       orderBy: { signTime: 'desc' }
     });
     
-    // Get eligible meetings
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { jumuiaId: true }
     });
     
-    const isExecutive = await prisma.executive.findFirst({
-      where: { userId: userId, isActive: true }
+    // ==========================================
+    // FIX: CHECK IF THEY ATTENDED AN EXEC MEETING
+    // ==========================================
+    const semesterEnd = new Date(semester.endDate);
+    const wasExecutive = await prisma.executive.findFirst({
+      where: { 
+        userId: userId,
+        assignedAt: { lte: semesterEnd }
+      }
     });
+
+    const attendedExecMeeting = await prisma.attendanceEntry.findFirst({
+      where: {
+        userId: userId,
+        sheet: { isExecutiveOnly: true }
+      }
+    });
+
+    const isExecutive = !!(wasExecutive || attendedExecMeeting);
     
     const eligibleSheets = await prisma.attendanceSheet.findMany({
       where: {
@@ -345,17 +361,18 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
       attended: attendedSheetIds.has(sheet.id)
     }));
     
-    // Generate report
     const reportData = await generateUserSemesterReport(userId, semester, allMeetings);
     
     if (!reportData) {
       return res.status(404).json({ error: "Could not generate report" });
     }
     
-    // Generate PDF
-    const pdfBuffer = await generatePDFReport(reportData);
+    const pdfBuffer = await generatePDFReport(reportData, reportData.user);
     
-    const filename = `semester_report_${userId}_${semester.title.replace(/\s/g, '_')}.pdf`;
+    // --- NEW PERSONALIZED FILENAME WITH SPACES ---
+    const safeName = (reportData.user.fullName || 'Member').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
+    const safeSemester = (semester.title || 'Semester').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
+    const filename = `${safeName} ${safeSemester} Report.pdf`;
     
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -367,13 +384,10 @@ router.get("/:scheduleId/report/:userId/download", authenticate, async (req, res
   }
 });
 
-
 // ==================== AUTO SEMESTER END SCHEDULER ====================
 
-// Import the scheduler
 const { checkSemesterEndAndSendReports, manualSendSemesterReports } = require('../services/semesterScheduler');
 
-// Admin: Manually trigger semester end check
 router.post("/check-end", authenticate, requireAdmin, async (req, res) => {
   try {
     await checkSemesterEndAndSendReports();
@@ -387,7 +401,6 @@ router.post("/check-end", authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-// Admin: Manually send reports for a specific semester
 router.post("/:scheduleId/send-reports-now", authenticate, requireAdmin, async (req, res) => {
   try {
     const { scheduleId } = req.params;

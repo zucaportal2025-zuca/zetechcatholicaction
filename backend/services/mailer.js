@@ -924,9 +924,24 @@ View your full history: ${frontendUrl}/attendance/history
 
 Zetech University Catholic Action (ZUCA)
 ${currentDateTime}`;
+    // ==========================================
+    // NEW PERSONALIZED FILENAME LOGIC (SPACES)
+    // ==========================================
+    // This keeps letters and numbers, turns anything else into a space, and removes double spaces.
+    const safeName = (user.fullName || 'Member')
+      .trim()
+      .replace(/[^a-zA-Z0-9\s]/g, '') 
+      .replace(/\s+/g, ' ');
+
+    const safeSemester = (semester.title || 'Semester')
+      .trim()
+      .replace(/[^a-zA-Z0-9\s]/g, '')
+      .replace(/\s+/g, ' ');
+
+    const fileName = `${safeName} ${safeSemester} Report.pdf`;
 
     const attachment = {
-      name: `semester_report_${semester.title.replace(/\s/g, '_')}.pdf`,
+      name: fileName, // <-- Applied here
       content: pdfBuffer.toString('base64')
     };
 
