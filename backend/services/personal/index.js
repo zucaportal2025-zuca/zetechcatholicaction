@@ -8,7 +8,14 @@ const { chatWithGroq } = require('../deepseek/deepseekClient');
 function detectForcedTool(text) {
   const t = String(text || '').toLowerCase();
 
-    // Booklet request — checked first because it's specific
+  // Semester Report (Must be checked before generic "semester" or "attendance")
+  if (/\b(semester|attendance)\s+(report|pdf|certificate)\b/i.test(t) || 
+      /\b(download|send|give|get)\s+(me\s+)?(my\s+)?(semester|attendance)\s+(report|pdf)\b/i.test(t) ||
+      /\breport\s+(card|certificate)\b/i.test(t)) {
+    return { name: 'getSemesterReport', args: {} };
+  }
+
+  // Booklet request — checked first because it's specific
   const bookletMatch = text.match(/(?:send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?booklet(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
   if (bookletMatch) {
     const query = (bookletMatch[1] || '').trim().replace(/\*+/g, '').trim();
@@ -38,9 +45,9 @@ function detectForcedTool(text) {
     return { name: 'getMyMinutes', args: {} };
   }
 
-  // Attendance
+  // Attendance (Now triggers the PDF generator)
   if (/\battend|mass(es)?\s+(did|i|have)|check\s*-?\s*in|nilikuwa|nimekuja\b/.test(t)) {
-    return { name: 'getMyAttendance', args: {} };
+    return { name: 'getSemesterReport', args: {} };
   }
 
   // Contributions / pledges / payments
