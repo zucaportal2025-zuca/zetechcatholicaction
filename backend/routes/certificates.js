@@ -71,7 +71,7 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
     }
 
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="ZUCA_Certificates.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="ZUCA LEADERS CERTIFICATES.zip"`);
     
     const archive = archiver.create ? archiver.create('zip', { zlib: { level: 9 } }) : archiver('zip', { zlib: { level: 9 } });
     
@@ -93,7 +93,7 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
         const pdfBuffer = await generateLeaderCertificate(user, u.role || 'MEMBER', cachedBgBuffer);
         const safeName = user.fullName.replace(/[^a-zA-Z0-9]/g, '_');
         
-        archive.append(pdfBuffer, { name: `${safeName}_Certificate.pdf` });
+        archive.append(pdfBuffer, { name: `${safeName} LEADERSHIP CERTIFICATE.pdf` });
         console.log(`✅ Added: ${safeName}`);
       } catch (err) {
         console.error(`❌ Failed for ${u.id}:`, err.message);
@@ -102,6 +102,11 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
 
     console.log("📦 Finalizing ZIP...");
     await archive.finalize();
+    
+// Ensure the response is fully closed and sent
+res.on('finish', () => {
+  console.log("✅ ZIP response sent to client successfully.");
+});
     console.log("✅ ZIP generation complete.");
     
   } catch (error) {
