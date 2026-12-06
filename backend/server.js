@@ -1870,6 +1870,10 @@ const executiveRoutes = require('./routes/executive');
 app.use('/api/executive', executiveRoutes);
 
 
+//executive certs
+const certificateRoutes = require('./routes/certificates');
+app.use('/api/certificates', certificateRoutes);
+
 //advert
 // Advertisement Routes
 const advertisementRoutes = require('./routes/advertisementRoutes');

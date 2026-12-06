@@ -958,12 +958,112 @@ async function sendSemesterReportsToAll(semester) {
     console.error('Error sending semester reports:', error);
     return { successCount: 0, failCount: 0, total: 0 };
   }
+}// ==================== GENERATE LEADER CERTIFICATE ====================
+
+async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = null) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      // 1. Set to A4 Landscape
+      const doc = new PDFDocument({
+        size: 'A4',
+        layout: 'landscape', 
+        margins: 0,
+        bufferPages: true,
+        autoFirstPage: true
+      });
+
+      const buffers = [];
+      doc.on('data', chunk => buffers.push(chunk));
+      doc.on('error', reject);
+      doc.on('end', () => resolve(Buffer.concat(buffers)));
+
+      // A4 Landscape Dimensions in PDF points
+      const pageWidth = doc.page.width;  // 841.89
+      const pageHeight = doc.page.height; // 595.28
+
+      // 2. USE CACHED IMAGE IF PROVIDED (For Bulk Downloads), OTHERWISE DOWNLOAD IT
+      let certBgBuffer = cachedBgBuffer;
+      if (!certBgBuffer) {
+        const CERT_URL = 'https://dcxuxitorpfujfbtyhhn.supabase.co/storage/v1/object/public/certificates/LEADERS%20CERTIFICATE.png';
+        certBgBuffer = await downloadImage(CERT_URL, 12000);
+      }
+      
+      if (!certBgBuffer) {
+        throw new Error('Could not download Leader Certificate background');
+      }
+
+      // Draw the background
+      doc.image(certBgBuffer, 0, 0, { width: pageWidth, height: pageHeight });
+
+      // 3. Map the design pixels (1491x1055) to A4 PDF points (841.89 x 595.28)
+      const scaleX = pageWidth / 1491;
+      const scaleY = pageHeight / 1055;
+
+      // Helper to draw text precisely
+      function drawText(text, xPx, yPx, widthPx, options = {}) {
+        const {
+          font = 'Helvetica-Bold',
+          fontSize = 18,
+          minFontSize = 10,
+          color = '#000000',
+          align = 'center',
+          isUppercase = false
+        } = options;
+
+        let finalText = isUppercase ? String(text).toUpperCase() : String(text);
+        let fittedSize = fontSize;
+
+        doc.font(font);
+        // Auto-shrink text if it's too long for the line
+        const targetWidth = widthPx * scaleX;
+        while (fittedSize > minFontSize && doc.fontSize(fittedSize).widthOfString(finalText) > targetWidth) {
+          fittedSize -= 0.5;
+        }
+
+        doc.font(font)
+           .fontSize(fittedSize)
+           .fillColor(color)
+           .text(finalText, xPx * scaleX, yPx * scaleY, {
+             width: targetWidth,
+             align: align,
+             lineBreak: false
+           });
+      }
+
+      // ==========================================
+      // MAPPING THE TEXT TO THE LINES
+      // ==========================================
+      
+      // 1. RECIPIENT NAME
+      drawText(user.fullName, 170, 355, 1150, {
+        font: 'Times-Bold', 
+        fontSize: 34,
+        color: '#000000', // BLACK (Removed purple)
+        isUppercase: true
+      });
+
+      // 2. POSITION / ROLE
+      drawText(positionTitle, 405, 610, 675, {
+        font: 'Times-Italic',
+        fontSize: 26,
+        color: '#000000', // BLACK (Removed purple)
+        isUppercase: true
+      });
+
+      doc.end();
+    } catch (error) {
+      console.error('Leader Certificate generation error:', error);
+      reject(error);
+    }
+  });
 }
 
 // ==================== EXPORTS ====================
 
 module.exports = {
   generateUserSemesterReport,
+  generateLeaderCertificate,
+
   generatePDFReport,
   sendSemesterReportEmail,
   sendSemesterReportsToAll
