@@ -7,6 +7,8 @@ const KENYA_TZ = 'Africa/Nairobi';
 const fmt = (n) => Number(n || 0).toLocaleString('en-KE');
 const d = (dt) => dt ? new Date(dt).toLocaleDateString('en-KE', { timeZone: KENYA_TZ, weekday: 'short', day: 'numeric', month: 'short' }) : 'N/A';
 const trunc = (s, n = 200) => !s ? '' : s.length > n ? s.slice(0, n) + '...' : s;
+const shortLabel = (title) =>
+  String(title || '').replace(/\bSEMESTER\b/gi, '').replace(/\s+/g, ' ').trim();
 
 const MEMBER_TOOLS = [
   'getMyProfile', 'getMyAttendance', 'getMyAttendanceHistory', 'getMyContributions',
@@ -424,123 +426,159 @@ async function runPersonalTool(name, args, identity) {
       }
 
 
-            case 'getSemesterReport': {
-        try {
-          // 1. Get the current active semester
-          const semester = await prisma.schedule.findFirst({
-            where: { isActiveSemester: true }
-          });
+           case 'getSemesterReport': {
+  try {
+    const allSemesters = await prisma.schedule.findMany({
+      orderBy: { startDate: 'desc' },
+      select: { id: true, title: true, startDate: true, endDate: true, isActiveSemester: true }
+    });
 
-          if (!semester) {
-            return { message: 'There is no active semester right now.' };
-          }
+    if (!allSemesters.length) {
+      return { message: 'There is no semester on record yet.' };
+    }
 
-          // 2. Fetch the user's attendance
-          const attendanceData = await prisma.attendanceEntry.findMany({
-            where: {
-              userId: user.id,
-              signTime: {
-                gte: new Date(semester.startDate),
-                lte: new Date(semester.endDate)
-              }
-            },
-            include: {
-              sheet: { select: { id: true, title: true, eventDate: true, eventTime: true, location: true } }
-            },
-            orderBy: { signTime: 'desc' }
-          });
+    let semester = null;
+    const wanted = String(args?.semester || args?.query || '').trim().toLowerCase();
 
-          // 3. Check if they were an executive to include those meetings
-          const semesterEnd = new Date(semester.endDate);
-          const wasExecutive = await prisma.executive.findFirst({
-            where: { userId: user.id, assignedAt: { lte: semesterEnd } }
-          });
-          const attendedExecMeeting = await prisma.attendanceEntry.findFirst({
-            where: { userId: user.id, sheet: { isExecutiveOnly: true } }
-          });
-          const isExecutive = !!(wasExecutive || attendedExecMeeting);
+    const norm = (s) =>
+      String(s || '').toLowerCase().replace(/[\s\-_]+/g, ' ').trim();
 
-          const eligibleSheets = await prisma.attendanceSheet.findMany({
-            where: {
-              eventDate: { gte: new Date(semester.startDate), lte: new Date(semester.endDate) },
-              OR: [
-                { jumuiaId: null, isExecutiveOnly: false },
-                { jumuiaId: user.jumuiaId, isExecutiveOnly: false },
-                ...(isExecutive ? [{ isExecutiveOnly: true }] : [])
-              ]
-            },
-            select: { id: true, title: true, eventDate: true, eventTime: true, location: true },
-            orderBy: { eventDate: 'asc' }
-          });
-
-          const attendedSheetIds = new Set(attendanceData.map(e => e.sheetId));
-          const allMeetings = eligibleSheets.map(sheet => {
-            const entry = attendanceData.find(item => item.sheetId === sheet.id);
-            return {
-              ...sheet,
-              attended: attendedSheetIds.has(sheet.id),
-              signMethod: entry?.signMethod || 'N/A',
-              signTime: entry?.signTime || null
-            };
-          });
-
-          // 4. Generate the PDF using the service we fixed earlier
-          const { generateUserSemesterReport, generatePDFReport } = require('../semesterReportService');
-          
-          const reportData = await generateUserSemesterReport(user.id, semester, allMeetings);
-          if (!reportData) throw new Error('Could not generate report data');
-
-          const pdfBuffer = await generatePDFReport(reportData, { ...user, profileImage: user.profileImage });
-
-          // 5. Create the personalized filename with spaces
-          const safeName = (reportData.user.fullName || 'Member').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
-          const safeSemester = (semester.title || 'Semester').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
-          const fileName = `${safeName} ${safeSemester} Report.pdf`;
-
-          // 6. Build a warm text summary of their recent records
-          const firstName = (reportData.user.fullName || 'Member').split(' ')[0];
-          
-          let greeting = `Hello *${firstName}*, `;
-          if (reportData.stats.attendanceRate >= 80) {
-            greeting += `you have done an excellent job this semester.\n\n`;
-          } else if (reportData.stats.attendanceRate >= 60) {
-            greeting += `great effort this semester. Keep it up.\n\n`;
-          } else {
-            greeting += `we hope you are doing well. Here is your update.\n\n`;
-          }
-
-          let textSummary = greeting;
-          textSummary += `Your attendance record for *${semester.title}* is ready.\n\n`;
-          textSummary += `You attended *${reportData.stats.attendedMeetings}* out of *${reportData.stats.totalMeetings}* meetings, giving you an overall rate of *${reportData.stats.attendanceRate}%*.\n\n`;
-
-          if (attendanceData.length > 0) {
-            textSummary += `Here are your last 5 check-ins:\n`;
-            attendanceData.slice(0, 5).forEach(entry => {
-              const dateStr = entry.sheet.eventDate ? new Date(entry.sheet.eventDate).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' }) : 'N/A';
-              textSummary += `- ${dateStr}: ${entry.sheet.title}\n`;
-            });
-            if (attendanceData.length > 5) {
-              textSummary += `\n...and ${attendanceData.length - 5} more in the attached report.\n`;
-            }
-          } else {
-            textSummary += `You do not have any attendance recorded for this semester yet. We look forward to seeing you soon.\n`;
-          }
-
-          // 7. Return the document and the text summary to WhatsApp
-          return {
-            message: textSummary,
-            sendDocument: {
-              buffer: pdfBuffer,
-              fileName: fileName,
-              mimetype: 'application/pdf'
-            }
-          };
-
-        } catch (err) {
-          console.error('WhatsApp Report generation error:', err);
-          return { message: 'Sorry, I could not generate your report right now. Please try again later.' };
-        }
+    if (wanted) {
+      if (/^(last|previous)(\s+semester)?$/.test(norm(wanted))) {
+        const entries = await prisma.attendanceEntry.findMany({
+          where: { userId: user.id },
+          select: { signTime: true }
+        });
+        semester = allSemesters.find(s =>
+          !s.isActiveSemester &&
+          entries.some(a => a.signTime >= s.startDate && a.signTime <= s.endDate)
+        ) || null;
+      } else {
+        const wantedNorm = norm(wanted);
+        semester = allSemesters.find(s => {
+          const titleNorm = norm(s.title);
+          return titleNorm.includes(wantedNorm) || wantedNorm.includes(titleNorm);
+        }) || null;
       }
+    }
+
+    if (!semester) {
+      semester = allSemesters.find(s => s.isActiveSemester) || allSemesters[0];
+    }
+
+    const attendanceData = await prisma.attendanceEntry.findMany({
+      where: {
+        userId: user.id,
+        signTime: { gte: new Date(semester.startDate), lte: new Date(semester.endDate) }
+      },
+      include: {
+        sheet: { select: { id: true, title: true, eventDate: true, eventTime: true, location: true } }
+      },
+      orderBy: { signTime: 'desc' }
+    });
+
+    const semesterEnd = new Date(semester.endDate);
+    const wasExecutive = await prisma.executive.findFirst({
+      where: { userId: user.id, assignedAt: { lte: semesterEnd } }
+    });
+    const attendedExecMeeting = await prisma.attendanceEntry.findFirst({
+      where: { userId: user.id, sheet: { isExecutiveOnly: true } }
+    });
+    const isExecutive = !!(wasExecutive || attendedExecMeeting);
+
+    const eligibleSheets = await prisma.attendanceSheet.findMany({
+      where: {
+        eventDate: { gte: new Date(semester.startDate), lte: new Date(semester.endDate) },
+        OR: [
+          { jumuiaId: null, isExecutiveOnly: false },
+          { jumuiaId: user.jumuiaId, isExecutiveOnly: false },
+          ...(isExecutive ? [{ isExecutiveOnly: true }] : [])
+        ]
+      },
+      select: { id: true, title: true, eventDate: true, eventTime: true, location: true },
+      orderBy: { eventDate: 'asc' }
+    });
+
+    const attendedSheetIds = new Set(attendanceData.map(e => e.sheetId));
+    const allMeetings = eligibleSheets.map(sheet => {
+      const entry = attendanceData.find(item => item.sheetId === sheet.id);
+      return {
+        ...sheet,
+        attended: attendedSheetIds.has(sheet.id),
+        signMethod: entry?.signMethod || 'N/A',
+        signTime: entry?.signTime || null
+      };
+    });
+
+    const { generateUserSemesterReport, generatePDFReport } = require('../semesterReportService');
+    const reportData = await generateUserSemesterReport(user.id, semester, allMeetings);
+    if (!reportData) throw new Error('Could not generate report data');
+
+    const pdfBuffer = await generatePDFReport(reportData, { ...user, profileImage: user.profileImage });
+
+    const safeName = (reportData.user.fullName || 'Member').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
+    const safeSemester = (semester.title || 'Semester').trim().replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
+    const fileName = `${safeName} ${safeSemester} Report.pdf`;
+
+    const firstName = (reportData.user.fullName || 'Member').split(' ')[0];
+    let greeting = `Hello *${firstName}*, `;
+    if (reportData.stats.attendanceRate >= 80) greeting += `you have done an excellent job this semester.\n\n`;
+    else if (reportData.stats.attendanceRate >= 60) greeting += `great effort this semester. Keep it up.\n\n`;
+    else greeting += `we hope you are doing well. Here is your update.\n\n`;
+
+    let textSummary = greeting;
+    textSummary += `Your attendance record for *${semester.title}* is ready.\n\n`;
+    textSummary += `You attended *${reportData.stats.attendedMeetings}* out of *${reportData.stats.totalMeetings}* meetings, giving you an overall rate of *${reportData.stats.attendanceRate}%*.\n\n`;
+
+    if (attendanceData.length > 0) {
+      textSummary += `Here are your last 5 check-ins:\n`;
+      attendanceData.slice(0, 5).forEach(entry => {
+        const dateStr = entry.sheet.eventDate
+          ? new Date(entry.sheet.eventDate).toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })
+          : 'N/A';
+        textSummary += `- ${dateStr}: ${entry.sheet.title}\n`;
+      });
+      if (attendanceData.length > 5) {
+        textSummary += `\n...and ${attendanceData.length - 5} more in the attached report.\n`;
+      }
+    } else {
+      textSummary += `You do not have any attendance recorded for this semester yet. We look forward to seeing you soon.\n`;
+    }
+
+    const otherSemesters = [];
+    for (const s of allSemesters) {
+      if (s.id === semester.id) continue;
+      const count = await prisma.attendanceEntry.count({
+        where: {
+          userId: user.id,
+          signTime: { gte: new Date(s.startDate), lte: new Date(s.endDate) }
+        }
+      });
+      if (count > 0) otherSemesters.push(s.title);
+    }
+
+    if (otherSemesters.length) {
+      const listed = otherSemesters.slice(0, 4);
+      const shortList = listed.map(shortLabel);
+      textSummary += `\nOther semesters: *${shortList.join('*, *')}*`;
+      if (otherSemesters.length > 4) textSummary += ` (+${otherSemesters.length - 4} more)`;
+      textSummary += `\nReply e.g. "report ${shortList[0]}" to get one.\n`;
+    }
+
+    return {
+      message: textSummary,
+      sendDocument: {
+        buffer: pdfBuffer,
+        fileName: fileName,
+        mimetype: 'application/pdf'
+      }
+    };
+
+  } catch (err) {
+    console.error('WhatsApp Report generation error:', err);
+    return { message: 'Sorry, I could not generate your report right now. Please try again later.' };
+  }
+}
 
       case 'searchHymns': {
         const q = String(args?.query || '').trim();

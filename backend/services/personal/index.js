@@ -3,15 +3,52 @@ const { getMemory, saveMemory, clearMemory } = require('./memory');
 const { buildDMPrompt, chooseModel, getModelCandidates } = require('./prompt');
 const { runPersonalTool } = require('./tools');
 const { chatWithGroq } = require('../deepseek/deepseekClient');
+const { orgpolicy } = require('googleapis/build/src/apis/orgpolicy');
 
 
 function detectForcedTool(text) {
   const t = String(text || '').toLowerCase();
 
-  // Semester Report (Must be checked before generic "semester" or "attendance")
-  if (/\b(semester|attendance)\s+(report|pdf|certificate)\b/i.test(t) || 
-      /\b(download|send|give|get)\s+(me\s+)?(my\s+)?(semester|attendance)\s+(report|pdf)\b/i.test(t) ||
-      /\breport\s+(card|certificate)\b/i.test(t)) {
+  // ---- Semester Report ----
+  const looksLikeReport =
+    /\b(semester|attendance)\b/i.test(t) &&
+    /\b(report|pdf|certificate|card)\b/i.test(t);
+
+  const asksForAttendance =
+    /\b(attendance|attend|nilikuwa|nimekuja)\b/i.test(t);
+
+  if (looksLikeReport || asksForAttendance) {
+    let sem = null;
+
+    // "for/of/from/in X" after any report-ish keyword
+    const forMatch = text.match(
+      /\b(?:report|pdf|certificate|card|attendance|semester)\b[\s\S]*?\b(?:for|of|from|in)\b\s+(.+)$/i
+    );
+    if (forMatch) {
+      sem = forMatch[1];
+    } else {
+      // trailing text after the keyword, e.g. "report may-august"
+      const afterMatch = text.match(
+        /\b(?:report|pdf|certificate|card|attendance)\b\s+(.+)$/i
+      );
+      if (afterMatch) sem = afterMatch[1];
+    }
+
+    if (sem) {
+      sem = sem
+        .replace(/["'*]/g, '')
+        .replace(/\b(report|pdf|card|certificate|please|now|semester)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    if (sem && sem.length > 1 && !/^(report|pdf|card|certificate)$/i.test(sem)) {
+      return { name: 'getSemesterReport', args: { semester: sem } };
+    }
+    return { name: 'getSemesterReport', args: {} };
+  }
+
+  if (/\breport\s+(card|certificate)\b/i.test(t)) {
     return { name: 'getSemesterReport', args: {} };
   }
 
