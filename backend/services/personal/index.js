@@ -9,7 +9,6 @@ const { orgpolicy } = require('googleapis/build/src/apis/orgpolicy');
 function detectForcedTool(text) {
   const t = String(text || '').toLowerCase();
 
-  // ---- Semester Report ----
   const looksLikeReport =
     /\b(semester|attendance)\b/i.test(t) &&
     /\b(report|pdf|certificate|card)\b/i.test(t);
@@ -17,17 +16,40 @@ function detectForcedTool(text) {
   const asksForAttendance =
     /\b(attendance|attend|nilikuwa|nimekuja)\b/i.test(t);
 
-  if (looksLikeReport || asksForAttendance) {
+  const onlySemesterName =
+    !looksLikeReport &&
+    !asksForAttendance &&
+    /^(?:send|give|get|show|download|fetch|for)?\s*(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)[\s\-–—]*(january|february|march|april|may|june|july|august|september|october|november|december)?(?:\s+\d{4})?(?:\s+semester)?(?:\s+(?:report|pdf|card))?$/i.test(t.trim());
+
+  if (looksLikeReport || asksForAttendance || onlySemesterName) {
     let sem = null;
 
-    // "for/of/from/in X" after any report-ish keyword
-    const forMatch = text.match(
-      /\b(?:report|pdf|certificate|card|attendance|semester)\b[\s\S]*?\b(?:for|of|from|in)\b\s+(.+)$/i
-    );
-    if (forMatch) {
-      sem = forMatch[1];
-    } else {
-      // trailing text after the keyword, e.g. "report may-august"
+    if (onlySemesterName) {
+      sem = t
+        .replace(/^(?:send|give|get|show|download|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?/i, '')
+        .replace(/^for\s+/i, '')
+        .trim();
+    }
+
+    if (!sem) {
+      const beforeMatch = text.match(
+        /^(?:my\s+)?(.+?)\s+(?:semester\s+)?(?:report|pdf|certificate|card|attendance)\s*$/i
+      );
+      if (beforeMatch) {
+        sem = beforeMatch[1]
+          .replace(/^(?:send|give|get|show|download|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?/i, '')
+          .trim();
+      }
+    }
+
+    if (!sem) {
+      const forMatch = text.match(
+        /\b(?:report|pdf|certificate|card|attendance|semester)\b[\s\S]*?\b(?:for|of|from|in)\b\s+(.+)$/i
+      );
+      if (forMatch) sem = forMatch[1];
+    }
+
+    if (!sem) {
       const afterMatch = text.match(
         /\b(?:report|pdf|certificate|card|attendance)\b\s+(.+)$/i
       );
@@ -40,6 +62,10 @@ function detectForcedTool(text) {
         .replace(/\b(report|pdf|card|certificate|please|now|semester)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim();
+    }
+
+    if (sem && /^(attendance|report|pdf|card|certificate|semester|my attendance|my report)$/i.test(sem.trim())) {
+      sem = null;
     }
 
     if (sem && sem.length > 1 && !/^(report|pdf|card|certificate)$/i.test(sem)) {
