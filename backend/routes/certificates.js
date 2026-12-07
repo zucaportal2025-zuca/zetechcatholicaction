@@ -4,7 +4,7 @@ const { authenticate, requireAdmin } = require("../middleware/auth");
 const { PrismaClient } = require("@prisma/client");
 const archiverModule = require('archiver');
 const archiver = typeof archiverModule === 'function' ? archiverModule : archiverModule.default;
-const axios = require('axios'); // For image download
+const axios = require('axios');
 const { generateLeaderCertificate } = require('../services/semesterReportService');
 
 const prisma = new PrismaClient();
@@ -13,7 +13,7 @@ const prisma = new PrismaClient();
 router.get("/generate/:userId", authenticate, requireAdmin, async (req, res) => {
   try {
     const { userId } = req.params;
-    const { customPosition } = req.query;
+    const { customPosition, customYear } = req.query; // Added customYear
 
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) return res.status(404).json({ success: false, error: "User not found" });
@@ -36,7 +36,8 @@ router.get("/generate/:userId", authenticate, requireAdmin, async (req, res) => 
       }
     }
 
-    const pdfBuffer = await generateLeaderCertificate(user, positionTitle);
+    // Pass customYear to the PDF generator
+    const pdfBuffer = await generateLeaderCertificate(user, positionTitle, null, customYear);
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${user.fullName.replace(/\s+/g, '_')}_Certificate.pdf"`);
@@ -51,7 +52,6 @@ router.get("/generate/:userId", authenticate, requireAdmin, async (req, res) => 
 // --- BULK CERTIFICATES (ZIP) - FAST GET ROUTE (For Active Executives) ---
 router.get("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
   try {
-    // 1. Get all active executives
     const assignments = await prisma.executive.findMany({
       where: { isActive: true },
       include: { user: true, position: true }
@@ -63,7 +63,6 @@ router.get("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
 
     console.log(`📦 Starting FAST bulk ZIP generation for ${assignments.length} executives...`);
 
-    // 2. Pre-download the background image ONCE
     let cachedBgBuffer = null;
     try {
       const imgRes = await axios.get('https://dcxuxitorpfujfbtyhhn.supabase.co/storage/v1/object/public/certificates/LEADERS%20CERTIFICATE.png', { responseType: 'arraybuffer' });
@@ -73,7 +72,6 @@ router.get("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
       console.warn("⚠️ Could not pre-download image.");
     }
 
-    // 3. Set headers (including exposed filename)
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="ZUCA LEADERSHIP CERTIFICATES.zip"`);
@@ -91,13 +89,13 @@ router.get("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
       if (!assignment.user) continue;
       
       try {
-        const pdfBuffer = await generateLeaderCertificate(assignment.user, assignment.position.title, cachedBgBuffer);
+        // Pass null for year, it will default to current year in the service
+        const pdfBuffer = await generateLeaderCertificate(assignment.user, assignment.position.title, cachedBgBuffer, null);
         const safeName = assignment.user.fullName.replace(/[^a-zA-Z0-9]/g, '_');
         
         archive.append(pdfBuffer, { name: `${safeName} LEADERSHIP CERTIFICATE.pdf` });
         console.log(`✅ Added: ${safeName}`);
         
-        // Allow memory to free up between PDFs to prevent OOM crash
         await new Promise(resolve => setImmediate(resolve));
       } catch (err) {
         console.error(`❌ Failed for ${assignment.user.fullName}:`, err.message);
@@ -130,7 +128,6 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
 
     console.log(`📦 Starting CUSTOM bulk ZIP generation for ${users.length} users...`);
 
-    // 1. PRE-DOWNLOAD THE IMAGE ONCE
     let cachedBgBuffer = null;
     try {
       const imgRes = await axios.get('https://dcxuxitorpfujfbtyhhn.supabase.co/storage/v1/object/public/certificates/LEADERS%20CERTIFICATE.png', { responseType: 'arraybuffer', timeout: 15000 });
@@ -140,7 +137,6 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
       console.warn("⚠️ Could not pre-download background image.");
     }
 
-    // 2. Set headers (including exposed filename)
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="ZUCA LEADERSHIP CERTIFICATES.zip"`);
@@ -156,18 +152,18 @@ router.post("/bulk-generate", authenticate, requireAdmin, async (req, res) => {
 
     for (const u of users) {
       try {
-        console.log(`⏳ Processing: ${u.role}`);
+        console.log(`⏳ Processing: ${u.role} (${u.year || new Date().getFullYear()})`);
         
         const user = await prisma.user.findUnique({ where: { id: u.id } });
         if (!user) continue;
 
-        const pdfBuffer = await generateLeaderCertificate(user, u.role || 'MEMBER', cachedBgBuffer);
+        // Pass u.year from the frontend payload
+        const pdfBuffer = await generateLeaderCertificate(user, u.role || 'MEMBER', cachedBgBuffer, u.year);
         const safeName = user.fullName.replace(/[^a-zA-Z0-9]/g, '_');
         
         archive.append(pdfBuffer, { name: `${safeName} LEADERSHIP CERTIFICATE.pdf` });
         console.log(`✅ Added: ${safeName}`);
         
-        // Allow memory to free up between PDFs to prevent OOM crash
         await new Promise(resolve => setImmediate(resolve));
       } catch (err) {
         console.error(`❌ Failed for ${u.id}:`, err.message);

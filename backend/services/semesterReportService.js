@@ -960,9 +960,7 @@ async function sendSemesterReportsToAll(semester) {
   }
 }// ==================== GENERATE LEADER CERTIFICATE ====================
 
-// ==================== GENERATE LEADER CERTIFICATE ====================
-
-async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = null) {
+async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = null, customYear = null) {
   return new Promise(async (resolve, reject) => {
     try {
       // 1. Set to A4 PORTRAIT (because the new design is vertical)
@@ -1007,7 +1005,7 @@ async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = n
           font = 'Times-Bold',
           fontSize = 30,
           minFontSize = 12,
-          color = '#b08d35', // Gold color
+          color = '#000000', // Black text
           align = 'center',
           isUppercase = false
         } = options;
@@ -1041,7 +1039,7 @@ async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = n
       drawText(user.fullName, 340, 1530, 1800, {
         font: 'Times-Bold', 
         fontSize: 35,
-        color: '#000000', // Gold
+        color: '#000000',
         isUppercase: true
       });
 
@@ -1049,7 +1047,17 @@ async function generateLeaderCertificate(user, positionTitle, cachedBgBuffer = n
       drawText(positionTitle, 500, 2093, 1480, {
         font: 'Times-Italic',
         fontSize: 25,
-        color: '#000000', // Gold
+        color: '#000000',
+        isUppercase: true
+      });
+
+      // 3. YEAR (In the new blank space "for the year ______")
+      const displayYear = customYear || new Date().getFullYear().toString();
+      drawText(displayYear, 939, 2380, 200, {
+        font: 'Times-Roman',
+        fontSize: 22,
+        color: '#855a0a',
+        fontweight: 800,
         isUppercase: true
       });
 
