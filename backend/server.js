@@ -474,7 +474,12 @@ const allowedOrigins = [
   "https://www.zetechcatholicaction.com",
   // ADD YOUR TAILSCALE DOMAIN - THIS IS THE MISSING ONE!
   "https://chris-laptop.tail96b26f.ts.net",
-  "http://chris-laptop.tail96b26f.ts.net"  // Also add HTTP version
+  "http://chris-laptop.tail96b26f.ts.net",  // Also add HTTP version
+    "http://localhost:4173",
+"http://100.79.107.46:4173",
+" http://192.168.100.141:4173",
+" http://192.168.100.141:5173",
+
 ];
 
 // CORS for Express
