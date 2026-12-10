@@ -479,6 +479,7 @@ const allowedOrigins = [
 "http://100.79.107.46:4173",
 " http://192.168.100.141:4173",
 " http://192.168.100.141:5173",
+"https://zuca-portal-psi.vercel.app",
 
 ];
 
