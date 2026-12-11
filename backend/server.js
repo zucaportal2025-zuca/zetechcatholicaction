@@ -463,6 +463,7 @@ const allowedOrigins = [
   "http://localhost:5000",
   "http://localhost:5173",
     "http://localhost:5174",
+    "http://100.116.107.2:5173",
 
   "http://10.92.196.169:5173",
   "http://100.79.107.46:5173",
