@@ -1170,6 +1170,89 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     }
   }
 
+
+  
+  // =============================================
+  // 🎂 BIRTHDAY IMAGE METHODS (additive)
+  // =============================================
+
+  async sendBirthdayImageToUser(phoneNumber, imageUrl, caption, trackingTitle) {
+    if (!this.sock || !this.isConnected) {
+      throw new Error('Bot is not connected to WhatsApp');
+    }
+
+    let jid;
+    if (String(phoneNumber).includes('@lid')) {
+      jid = phoneNumber;
+    } else {
+      let cleanNumber = String(phoneNumber).replace(/[^0-9]/g, '');
+      if (cleanNumber.startsWith('0')) {
+        cleanNumber = '254' + cleanNumber.substring(1);
+      } else if (!cleanNumber.startsWith('254') && cleanNumber.length === 10) {
+        cleanNumber = '254' + cleanNumber;
+      } else if (!cleanNumber.startsWith('254')) {
+        cleanNumber = '254' + cleanNumber;
+      }
+      jid = `${cleanNumber}@s.whatsapp.net`;
+    }
+
+    const result = await this.sock.sendMessage(jid, {
+      image: { url: imageUrl },
+      caption: caption,
+    });
+
+    if (!result || !result.key || !result.key.id) {
+      throw new Error('WhatsApp did not return a message ID');
+    }
+
+    await prisma.whatsAppMessage.create({
+      data: {
+        messageId: result.key.id,
+        phoneNumber: jid,
+        message: caption,
+        originalMessage: caption,
+        title: trackingTitle || null,
+        type: 'user',
+        status: 'sent',
+        sentAt: new Date(),
+      },
+    });
+
+    console.log(`✅ Birthday image sent to ${jid}`);
+    return result;
+  }
+
+  async sendBirthdayImageToGroup(groupId, imageUrl, caption, trackingTitle) {
+    if (!this.sock || !this.isConnected) {
+      throw new Error('Bot is not connected to WhatsApp');
+    }
+
+    const result = await this.sock.sendMessage(groupId, {
+      image: { url: imageUrl },
+      caption: caption,
+    });
+
+    if (!result || !result.key || !result.key.id) {
+      throw new Error('WhatsApp did not return a message ID');
+    }
+
+    await prisma.whatsAppMessage.create({
+      data: {
+        messageId: result.key.id,
+        groupId: groupId,
+        message: caption,
+        originalMessage: caption,
+        title: trackingTitle || null,
+        type: 'birthday',
+        status: 'sent',
+        sentAt: new Date(),
+      },
+    });
+
+    console.log(`✅ Birthday image sent to group ${groupId}`);
+    return result;
+  }
+
     async sendDocumentToUser(phoneOrJid, buffer, fileName = 'document.pdf', mimetype = 'application/pdf', caption = null) {
     if (!this.sock || !this.isConnected) {
       throw new Error('Bot is not connected to WhatsApp');

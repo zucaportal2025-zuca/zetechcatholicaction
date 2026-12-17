@@ -29,7 +29,7 @@ const messengerRoutes = require('./routes/messenger');
 const { checkSemesterEndAndSendReports } = require('./services/semesterScheduler');
 const { monitoringMiddleware, systemMonitor } = require('./services/systemMonitor');
 
-const { processBirthdayAdverts } = require("./services/cronJobs");
+const { processBirthdayAdverts, processBirthdayEveReminders } = require("./services/cronJobs");
 
 // ================== DATABASE & AUTH ==================
 const { PrismaClient } = require("@prisma/client");
@@ -2325,8 +2325,12 @@ app.post("/api/cron/check", async (req, res) => {
     await sendEventReminders();
     executed.push("event_reminders");
 
-     // ========== BIRTHDAY ADVERTS - DAILY AT 8:00 AM ==========
+     // ========== BIRTHDAY AUTOMATION - DAILY AT 6:00 AM (Nairobi) ==========
     if (hour === 6 && minute < 5) {
+      console.log("🎂 Running birthday-eve reminder check...");
+      await processBirthdayEveReminders();
+      executed.push("birthday_eve_reminders");
+
       console.log("🎂 Running birthday advert check...");
       await processBirthdayAdverts();
       executed.push("birthday_adverts");

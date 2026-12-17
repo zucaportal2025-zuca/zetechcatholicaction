@@ -21,7 +21,7 @@ Let us all join in wishing ${fullName} a happy, blessed, and cheerful birthday.
 
 Happy Birthday, ${fullName}! 🎂✨
 
-From all of us at ZUCA ❤️`;
+From all of us ZUCA ❤️`;
 }
 
 router.get("/settings", authenticate, requireAdmin, async (req, res) => {
@@ -33,7 +33,7 @@ router.get("/settings", authenticate, requireAdmin, async (req, res) => {
           autoCreateAdvert: true,
           sendPushToAll: true,
           sendToWhatsApp: false,
-          whatsAppMessage: "Today we celebrate one of our own. 🎉\n\nLet us all join in wishing {name} a happy, blessed, and cheerful birthday.\n\nHappy Birthday, {name}! 🎂✨\n\nFrom all of us at ZUCA ❤️"
+          whatsAppMessage: "Today we celebrate one of our own. 🎉\n\nLet us all join in wishing {name} a happy, blessed, and cheerful birthday.\n\nHappy Birthday, {name}! 🎂✨\n\nFrom all of us ZUCA ❤️"
         }
       });
     }
@@ -55,7 +55,7 @@ router.put("/settings", authenticate, requireAdmin, async (req, res) => {
           autoCreateAdvert: autoCreateAdvert !== undefined ? autoCreateAdvert : true,
           sendPushToAll: sendPushToAll !== undefined ? sendPushToAll : true,
           sendToWhatsApp: sendToWhatsApp !== undefined ? sendToWhatsApp : false,
-          whatsAppMessage: whatsAppMessage || "Today we celebrate one of our own. 🎉\n\nLet us all join in wishing {name} a happy, blessed, and cheerful birthday.\n\nHappy Birthday, {name}! 🎂✨\n\nFrom all of us at ZUCA ❤️",
+          whatsAppMessage: whatsAppMessage || "Today we celebrate one of our own. 🎉\n\nLet us all join in wishing {name} a happy, blessed, and cheerful birthday.\n\nHappy Birthday, {name}! 🎂✨\n\nFrom all of us ZUCA ❤️",
           updatedBy: req.user.userId
         }
       });
@@ -260,13 +260,12 @@ router.get("/admin/stats", authenticate, requireAdmin, async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
-
 router.post("/admin/process/:userId", authenticate, requireAdmin, async (req, res) => {
   try {
     const { userId } = req.params;
 
     const user = await prisma.user.findUnique({
-      where: { id: userId }
+      where: { id: userId },
     });
 
     if (!user) {
@@ -281,82 +280,31 @@ router.post("/admin/process/:userId", authenticate, requireAdmin, async (req, re
       return res.status(400).json({ error: "User has not uploaded a birthday photo" });
     }
 
-    const settings = await prisma.birthdaySetting.findFirst();
+    const { processBirthdayAdverts } = require("../services/cronJobs");
+    await processBirthdayAdverts({ onlyUserId: userId });
+
+    const updatedUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { birthdayAdvertId: true },
+    });
 
     let advert = null;
-    const imageUrl = user.birthdayPhoto;
-    const birthdayDescription = getBirthdayMessage(user.fullName);
-
-    if (settings?.autoCreateAdvert !== false) {
-      advert = await prisma.advertisement.create({
-        data: {
-          title: `Happy Birthday, ${user.fullName}! 🎂`,
-          description: birthdayDescription,
-          image: imageUrl,
-          startDate: new Date(),
-          endDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
-          active: true,
-          buttonText: "Add Your's here",
-          link: "/profile",
-          birthdayUser: {
-            connect: { id: user.id }
-          }
-        }
+    if (updatedUser?.birthdayAdvertId) {
+      advert = await prisma.advertisement.findUnique({
+        where: { id: updatedUser.birthdayAdvertId },
       });
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { birthdayAdvertId: advert.id }
-      });
-    }
-
-    if (settings?.sendToWhatsApp && imageUrl) {
-      try {
-        const whatsappBot = require("../services/whatsapp.bot");
-        const birthdayWhatsAppSettings = await prisma.birthdayWhatsAppSetting.findFirst();
-        const selectedGroupIds = birthdayWhatsAppSettings?.selectedGroupIds || [];
-
-        if (selectedGroupIds.length > 0) {
-          const groups = await prisma.whatsAppGroup.findMany({
-            where: {
-              groupId: { in: selectedGroupIds }
-            }
-          });
-
-          if (groups.length > 0) {
-            const message = (settings.whatsAppMessage || birthdayDescription).replace(/{name}/g, user.fullName);
-
-            for (const group of groups) {
-              try {
-                if (whatsappBot.sock && whatsappBot.isConnected) {
-                  await whatsappBot.sock.sendMessage(group.groupId, {
-                    image: { url: imageUrl },
-                    caption: message
-                  });
-                  console.log(`Birthday WhatsApp sent to ${group.groupName || group.groupId}`);
-                }
-              } catch (err) {
-                console.error(`Failed to send to ${group.groupId}:`, err.message);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error("WhatsApp send failed:", err.message);
-      }
     }
 
     res.json({
       success: true,
       message: `Birthday processed for ${user.fullName}`,
-      advert
+      advert,
     });
   } catch (error) {
     console.error("Process single birthday error:", error);
     res.status(500).json({ error: error.message });
   }
 });
-
 router.post("/admin/process-all", authenticate, requireAdmin, async (req, res) => {
   try {
     const today = new Date();
@@ -368,104 +316,50 @@ router.post("/admin/process-all", authenticate, requireAdmin, async (req, res) =
         birthdayOptIn: true,
         birthMonth: month,
         birthDay: day,
-        birthdayPhoto: { not: null }
-      }
+        birthdayPhoto: { not: null },
+      },
+      select: { id: true },
     });
 
     if (users.length === 0) {
       return res.json({
         success: true,
         message: "No birthdays today",
-        processed: 0
+        processed: 0,
+        total: 0,
       });
     }
 
-    const settings = await prisma.birthdaySetting.findFirst();
-    const whatsappBot = require("../services/whatsapp.bot");
-    
-    let processed = 0;
-
-    for (const user of users) {
-      try {
-        let advert = null;
-        const imageUrl = user.birthdayPhoto;
-        const birthdayDescription = getBirthdayMessage(user.fullName);
-
-        if (settings?.autoCreateAdvert !== false) {
-          advert = await prisma.advertisement.create({
-            data: {
-              title: `Happy Birthday, ${user.fullName}! 🎂`,
-              description: birthdayDescription,
-              image: imageUrl,
-              startDate: new Date(),
-              endDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
-              active: true,
-              buttonText: "Add Your's here",
-              link: "/profile",
-              birthdayUser: {
-                connect: { id: user.id }
-              }
-            }
-          });
-
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { birthdayAdvertId: advert.id }
-          });
-        }
-
-        if (settings?.sendToWhatsApp && imageUrl) {
-          try {
-            const birthdayWhatsAppSettings = await prisma.birthdayWhatsAppSetting.findFirst();
-            const selectedGroupIds = birthdayWhatsAppSettings?.selectedGroupIds || [];
-
-            if (selectedGroupIds.length > 0) {
-              const groups = await prisma.whatsAppGroup.findMany({
-                where: {
-                  groupId: { in: selectedGroupIds }
-                }
-              });
-
-              if (groups.length > 0) {
-                const message = (settings.whatsAppMessage || birthdayDescription).replace(/{name}/g, user.fullName);
-
-                for (const group of groups) {
-                  try {
-                    if (whatsappBot.sock && whatsappBot.isConnected) {
-                      await whatsappBot.sock.sendMessage(group.groupId, {
-                        image: { url: imageUrl },
-                        caption: message
-                      });
-                      console.log(`Birthday WhatsApp sent to ${group.groupName || group.groupId}`);
-                    }
-                  } catch (err) {
-                    console.error(`Failed to send to ${group.groupId}:`, err.message);
-                  }
-                }
-              }
-            }
-          } catch (err) {
-            console.error("WhatsApp send failed:", err.message);
-          }
-        }
-
-        processed++;
-      } catch (err) {
-        console.error(`Failed to process ${user.fullName}:`, err.message);
-      }
-    }
+    const { processBirthdayAdverts } = require("../services/cronJobs");
+    await processBirthdayAdverts();
 
     res.json({
       success: true,
-      message: `Processed ${processed} of ${users.length} birthdays`,
-      processed,
-      total: users.length
+      message: `Processed ${users.length} of ${users.length} birthdays`,
+      processed: users.length,
+      total: users.length,
     });
   } catch (error) {
     console.error("Process all birthdays error:", error);
     res.status(500).json({ error: error.message });
   }
 });
+
+router.post("/admin/process-eve", authenticate, requireAdmin, async (req, res) => {
+  try {
+    const { processBirthdayEveReminders } = require("../services/cronJobs");
+    await processBirthdayEveReminders();
+
+    res.json({
+      success: true,
+      message: "Birthday-eve reminder processing complete",
+    });
+  } catch (error) {
+    console.error("Process eve reminders error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 
 router.get("/admin/all", authenticate, requireAdmin, async (req, res) => {
   try {
