@@ -202,6 +202,7 @@ async function sendReengagementReminders({ limit = 10 } = {}) {
   try {
     console.log(`🔄 Re-engagement check — limit ${limit}/day`);
 
+               const THIRTY_DAYS_AGO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
         const NINETY_DAYS_AGO = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
 
     const inactiveUsers = await prisma.user.findMany({
@@ -2524,29 +2525,13 @@ app.post('/api/admin/test-reengagement-single', authenticate, requireAdmin, asyn
         } else {
           const nameParts = (user.fullName || 'friend').trim().split(/\s+/);
           const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : '';
-            
 
-         const message = [
-  `Hi ${firstName} 👋, I hope you're doing well.`,
-  ``,
-  `I noticed it has been about ${daysSince} days since you last visited the ZUCA Portal.`,
-   `Having trouble logging in or forgot your password? Just reply to this message or reach out to any ZUCA leader  get you sorted right away.`,
-  ``,
-  `We would love to see you back. Here is what you have been missing:`,
-  `- Upcoming Wednesday 4:30 PM Mass updates, choir schedules, and practices (where we usually record attendance)`,
-  `- Announcements from the choir forum`,
-  `- New lyrics in the ZUCA Hymn Book, Prayer Book, and updates in the Gallery & Calendar`,
-  `- Maybe we even missed wishing you a happy birthday! Update your details at https://www.zetechcatholicaction.com/profile`,
-  ``,
-  `Log in here: https://www.zetechcatholicaction.com/login`,
-  ``,
-  `Anyway, don't get lost for too long ${lastName} keep checking in to see what's up 😊`,
-  ``,
-  `Nice times ahead,`,
-  `Regards,`,
-  `ZUCA LEADERSHIP FORUM`
-].join('\n');
-
+          const message = buildReengagementMessage({
+            firstName,
+            lastName,
+            daysSince,
+            userId: user.id,
+          });
 
           await waBot.sendToUser(user.phone, message);
           whatsappSent = true;
