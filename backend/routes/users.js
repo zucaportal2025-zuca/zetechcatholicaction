@@ -45,22 +45,20 @@ const SAFE_USER_SELECT = {
   specialRole: true,
   membership_number: true,
   jumuiaId: true,
+  assignedJumuiaId: true,
   admissionNumber: true,
   profileImage: true,
-  coverImage: true,
-  profileTheme: true,
-  online: true,
+  isOnline: true,
+  lastActive: true,
   createdAt: true,
   updatedAt: true,
   homeJumuia: { select: { id: true, name: true } },
   leadingJumuia: { select: { id: true, name: true } },
 };
 
-async function getFullUser(id) {
-  return prisma.user.findUnique({
-    where: { id },
-    select: SAFE_USER_SELECT,
-  });
+function normalizeUser(u) {
+  if (!u) return u;
+  return { ...u, online: u.isOnline ?? false };
 }
 
 /* =========================================================
