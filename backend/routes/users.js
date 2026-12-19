@@ -4,7 +4,6 @@ const router = express.Router();
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
-const crypto = require("crypto");
 
 const { authenticate, requireAdmin, requireLeaderOrAdmin } = require("../middleware/auth");
 const { PrismaClient } = require("@prisma/client");
@@ -36,6 +35,7 @@ const upload = multer({
 /* =========================================================
    HELPERS
    ========================================================= */
+// Confirmed against schema.prisma — only fields that exist on User
 const SAFE_USER_SELECT = {
   id: true,
   fullName: true,
@@ -53,11 +53,11 @@ const SAFE_USER_SELECT = {
   lastActive: true,
   lastSeen: true,
   createdAt: true,
-  updatedAt: true,
   homeJumuia: { select: { id: true, name: true } },
   leadingJumuia: { select: { id: true, name: true } },
 };
 
+// Map backend `isOnline` → frontend `online` so the UI keeps working
 function normalizeUser(u) {
   if (!u) return u;
   return { ...u, online: u.isOnline ?? false };
@@ -72,7 +72,7 @@ router.get("/", authenticate, requireAdmin, async (req, res) => {
       select: SAFE_USER_SELECT,
       orderBy: { fullName: "asc" },
     });
-    res.json(users);
+    res.json(users.map(normalizeUser));
   } catch (err) {
     console.error("GET /api/users error:", err);
     res.status(500).json({ error: err.message });
@@ -122,7 +122,7 @@ router.put("/profile", authenticate, async (req, res) => {
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user });
+    res.json({ success: true, user: normalizeUser(user) });
   } catch (err) {
     console.error("PUT /api/users/profile error:", err);
     res.status(500).json({ error: err.message || "Update failed" });
@@ -130,25 +130,7 @@ router.put("/profile", authenticate, async (req, res) => {
 });
 
 /* =========================================================
-   PUT /api/users/profile-theme — self theme
-   ========================================================= */
-router.put("/profile-theme", authenticate, async (req, res) => {
-  try {
-    const { theme } = req.body;
-    const user = await prisma.user.update({
-      where: { id: req.user.userId },
-      data: { profileTheme: theme },
-      select: SAFE_USER_SELECT,
-    });
-    res.json({ success: true, user });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-/* =========================================================
    PUT /api/users/:id — ADMIN update any user
-   ── THIS IS THE MISSING ENDPOINT ──
    ========================================================= */
 router.put("/:id", authenticate, requireAdmin, async (req, res) => {
   try {
@@ -185,7 +167,7 @@ router.put("/:id", authenticate, requireAdmin, async (req, res) => {
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: normalizeUser(updated) });
   } catch (err) {
     console.error("PUT /api/users/:id error:", err);
     res.status(500).json({ error: err.message || "Failed to update user" });
@@ -216,7 +198,7 @@ router.put("/:id/role", authenticate, requireAdmin, async (req, res) => {
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: normalizeUser(updated) });
   } catch (err) {
     console.error("PUT /api/users/:id/role error:", err);
     res.status(500).json({ error: err.message || "Role update failed" });
@@ -240,7 +222,7 @@ router.patch("/:id/home-jumuia", authenticate, requireAdmin, async (req, res) =>
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: normalizeUser(updated) });
   } catch (err) {
     console.error("PATCH /api/users/:id/home-jumuia error:", err);
     res.status(500).json({ error: err.message });
@@ -268,7 +250,7 @@ router.post("/:id/upload-profile", authenticate, upload.single("profile"), async
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user: updated, profileImage: profilePath });
+    res.json({ success: true, user: normalizeUser(updated), profileImage: profilePath });
   } catch (err) {
     console.error("POST /api/users/:id/upload-profile error:", err);
     res.status(500).json({ error: "Upload failed" });
@@ -291,7 +273,7 @@ router.delete("/:id/delete-profile", authenticate, async (req, res) => {
       select: SAFE_USER_SELECT,
     });
 
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: normalizeUser(updated) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
