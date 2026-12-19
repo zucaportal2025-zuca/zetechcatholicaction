@@ -3444,7 +3444,7 @@ try {
         attendedMeetings: attendedMeetings,
         missedMeetings: finalMissedMeetings,
         attendanceRate: Math.round(finalAttendanceRate),
-        recentAttendances: entries.slice(0, 5).map(entry => ({
+               recentAttendances: entries.map(entry => ({
           id: entry.id,
           title: entry.sheet?.title || 'Unknown',
           date: entry.signTime,
