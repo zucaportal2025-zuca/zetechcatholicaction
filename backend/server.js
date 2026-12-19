@@ -1943,6 +1943,11 @@ app.use('/api', countdownRoutes);
 const executiveRoutes = require('./routes/executive');
 app.use('/api/executive', executiveRoutes);
 
+//USERS
+
+const usersRoutes = require("./routes/users");
+app.use("/api/users", usersRoutes);
+
 // song notes
 const songNotesRoutes = require("./routes/songNotes");
 app.use("/api", songNotesRoutes);
