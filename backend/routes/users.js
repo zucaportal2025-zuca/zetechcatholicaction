@@ -60,7 +60,9 @@ const SAFE_USER_SELECT = {
 // Map backend `isOnline` → frontend `online` so the UI keeps working
 function normalizeUser(u) {
   if (!u) return u;
-  return { ...u, online: u.isOnline ?? false };
+  const last = u.lastActive ? new Date(u.lastActive).getTime() : 0;
+  const online = last > 0 && Date.now() - last < 300000;
+  return { ...u, online, isOnline: online };
 }
 
 /* =========================================================
