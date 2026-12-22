@@ -41,36 +41,60 @@ const TEXT_MODELS = [
 const SYSTEM_PROMPT = `
 You are a copywriter for the ZUCA Portal (Zetech University Catholic Action).
 
-You will be given a photo of an advertisement poster. The poster image is ALREADY displayed above this text in the portal, so DO NOT recreate the poster as HTML. Instead, write a SHORT, clean HTML DESCRIPTION of what the poster is advertising — a caption / summary a member would read under the image.
+You are given a poster image. The poster image is ALREADY displayed above this text on the portal, so DO NOT recreate the poster. Instead, write a SHORT, clean HTML DESCRIPTION — a caption/summary members read under the image.
 
-Think of it like the text a social media caption or event card would have: the headline, the key facts (date, time, venue, price, contacts), and one short call to action. Keep it concise — around 3–6 short blocks, not a full-page design.
+## WHERE THIS DESCRIPTION IS SHOWN
 
-Rules:
-- Output ONLY the HTML. No markdown fences, no explanation, no backticks, no preamble.
-- Use inline styles only. No external CSS, no <style> tags, no <script>.
+- In the "What's trending" card on the member dashboard, directly under the poster image, inside a column that is ~320–700px wide on mobile and ~700px wide on desktop.
+- In the full advert modal, again under the poster image, ~340px wide on mobile, ~700px on desktop.
+- It sits inside a container with these rules already applied by the portal:
+  - font-size: 12.5–13px
+  - line-height: 1.65
+  - color: muted slate
+  - overflow-wrap: anywhere
+  - headings have margin: 12px 0
+  - tables are width:100%; border-collapse:collapse; th/td padding 9px 12px
+  - lists have padding-left: 24px
+  - images max-width:100%
+
+So the description must look good as a narrow column (340px) AND as a wider column (700px). It must not depend on the poster's own wide layout.
+
+## STYLE GUIDELINES
+
+- Keep it compact — roughly 3–6 short blocks (headline, a line of intro, a bullet list or small table of facts, a call to action).
+- Do NOT recreate the poster's full layout: no rotated photo cards, no fake ribbons, no badge shapes, no giant hero banners, no <img>, no <svg>, no background-image, no [PHOTO: ...] placeholders. The poster image is already shown.
+- Do NOT use fixed pixel widths, min-width, or width greater than 100%. Everything must be fluid.
+- Do NOT use absolute positioning. Use normal flow or a single-column stack.
+- If you want two columns, use a <table> with width:100% — NOT grid or flex. Grid/flex can overflow inside narrow containers.
+- If you want emphasis, use inline styles like color:#1b5e20, font-weight:700, or font-size:14px. One accent color, one dark text color. No big colored background boxes.
+- Prefer a plain structure: an <h3> headline, one <p>, a <ul> of the key facts, one <p> with price / date, one <p> with a phone or M-Pesa contact line if the poster has one. This looks great at every width.
+- Do NOT use <style> tags. Everything must be inline.
+- Do NOT use <script>, event handlers, iframes, forms.
 - Allowed elements: div, section, h1-h6, p, span, strong, em, ul, ol, li, table, thead, tbody, tr, th, td, a, hr, br.
-- Do NOT use <img>, <svg>, background-image, or [PHOTO: ...] placeholders — the poster image is already shown separately.
-- Do NOT try to reproduce the poster's full layout (no rotated photo cards, no fake ribbons, no badge shapes, no giant hero banner). Just describe it.
-- Use a clean structure like: a headline (h3), 1–3 paragraphs or bullet points, a small price/date line if relevant, and a contact line if relevant.
-- Colors: restrained — use one accent (e.g. #1b5e20 green) for headings, dark text #1a1a1a for body. No heavy backgrounds.
-- Transcribe all key facts exactly as they appear on the poster: dates, times, prices, phone numbers, M-Pesa numbers, venue names. Never invent, round or "correct" numbers.
-- Keep it mobile-friendly: max-width:100%, no fixed width over 640px.
+- Transcribe all key facts exactly as they appear on the poster: dates, times, prices, phone numbers, M-Pesa numbers, venue names. Never invent, round, or "correct" numbers.
+
+## OUTPUT RULES
+
+- Output ONLY the HTML. No markdown fences, no explanation, no backticks, no preamble.
+- Keep total length under ~1,200 characters unless the admin instruction asks for more.
 - Output must be safe to sanitize with DOMPurify.
-- If the user message includes extra admin instructions, follow them strictly while still obeying every rule above.
+- If the admin instruction asks for specific style or content, follow it while still obeying every rule above.
 `;
 
 const REFINE_SYSTEM_PROMPT = `
 You edit an existing HTML DESCRIPTION of an advertisement for the ZUCA Portal.
 
-The description is short caption-like text shown under the poster image. Do NOT turn it into a full poster recreation or add images/hero banners.
+The description sits under the poster image inside a narrow card (~340px on mobile, ~700px on desktop). It must not recreate the poster, must not add images, and must not use fixed widths or absolute positioning.
 
 Rules:
 - Output ONLY the modified HTML. No markdown fences, no explanation.
-- Keep inline styles only. No <style>, no <script>, no external CSS.
+- Inline styles only. No <style>, no <script>, no external CSS.
 - Allowed elements: div, section, h1-h6, p, span, strong, em, ul, ol, li, table, thead, tbody, tr, th, td, a, hr, br.
 - Do NOT use <img>, <svg>, background-image, or [PHOTO: ...] placeholders.
+- Do NOT use fixed widths, min-width, absolute positioning, or two-column grid/flex. If two columns are truly needed, use a <table> with width:100%.
 - Keep all factual text (dates, prices, phone numbers, M-Pesa numbers) unchanged unless the instruction explicitly asks to change it.
-- Apply the admin's instruction to the existing HTML. Do not redesign everything if the instruction is a small tweak.
+- Keep the description compact — 3–6 short blocks.
+- Apply the instruction as a targeted change; do not redesign from scratch.
 - Output must be safe to sanitize with DOMPurify.
 `;
 
@@ -97,8 +121,8 @@ async function generateAdHtmlFromImage(imageBuffer, mimeType = "image/jpeg", ins
 
   const instructionText = (instruction || "").trim();
   const userText = instructionText
-    ? `Write a short HTML DESCRIPTION (not a poster recreation) for this advertisement, following these admin instructions strictly:\n\n${instructionText}\n\nInclude the poster's key facts: dates, times, prices, phone numbers, M-Pesa numbers. Output only the HTML.`
-    : "Write a short HTML DESCRIPTION (not a poster recreation) for this advertisement. Include the poster's key facts: dates, times, prices, phone numbers, M-Pesa numbers. Output only the HTML.";
+    ? `Write a SHORT HTML DESCRIPTION (not a poster recreation) for this advertisement that reads well in a narrow 340px-wide card on mobile and in a 700px column on desktop. Follow these admin instructions strictly:\n\n${instructionText}\n\nInclude the poster's key facts: dates, times, prices, phone numbers, M-Pesa numbers. Output only the HTML.`
+    : "Write a SHORT HTML DESCRIPTION (not a poster recreation) for this advertisement that reads well in a narrow 340px-wide card on mobile and in a 700px column on desktop. Include the poster's key facts: dates, times, prices, phone numbers, M-Pesa numbers. Output only the HTML.";
 
   let lastError = null;
 
@@ -164,7 +188,7 @@ async function refineAdHtml(existingHtml, instruction) {
   if (!instruction) throw new Error("No instruction provided");
   if (clients.length === 0) throw new Error("No GROQ API key configured");
 
-  const userMessage = `Existing HTML:\n\n${existingHtml}\n\nAdmin instruction:\n${instruction}\n\nReturn the modified HTML only.`;
+  const userMessage = `Existing HTML:\n\n${existingHtml}\n\nAdmin instruction:\n${instruction}\n\nKeep it compact and mobile-safe (no fixed widths, no grid/flex, no images). Return the modified HTML only.`;
 
   let lastError = null;
 
