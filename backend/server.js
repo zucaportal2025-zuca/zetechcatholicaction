@@ -1930,6 +1930,11 @@ app.use('/api/feedback', feedbackRoutes);
 const tickerRoutes = require('./routes/ticker');
 app.use('/api/ticker', tickerRoutes);
 
+//ad gen
+
+const adAiRoutes = require("./routes/adAiRoutes");
+app.use("/api/ai", adAiRoutes);
+
 //sem
 const semesterMembershipRoutes = require("./routes/semesterMembership");
 app.use("/api", semesterMembershipRoutes);
