@@ -9,9 +9,11 @@ const { orgpolicy } = require('googleapis/build/src/apis/orgpolicy');
 function detectForcedTool(text) {
   const t = String(text || '').toLowerCase();
 
+  // Match treasury/treasurer and common typos: teasury, treasry, treasur, tresury, etc.
+  const TREAS = '(?:treasu?r(?:er|y)?|teasu?r(?:er|y)?|tresu?r(?:er|y)?)';
   const treasuryMatch =
-    text.match(/(?:send|give|show|download|get|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:treasury|treasurer)\s+(?:report|summary|statement|pdf)(?:\s+(?:for|of)?\s*(.+))?/i) ||
-    text.match(/(?:treasury|treasurer)\s+(?:report|summary|statement|pdf)(?:\s+(?:for|of)?\s*(.+))?/i);
+    text.match(new RegExp(`(?:send|give|show|download|get|fetch)?\\s*(?:me\\s+)?(?:the\\s+)?(?:my\\s+)?${TREAS}\\s+(?:report|summary|statement|pdf)(?:\\s+(?:for|of)?\\s*(.+))?`, 'i')) ||
+    text.match(new RegExp(`${TREAS}\\s+(?:report|summary|statement|pdf)(?:\\s+(?:for|of)?\\s*(.+))?`, 'i'));
   if (treasuryMatch) {
     const sem = (treasuryMatch[1] || '').trim().replace(/["'*]/g, '');
     return { name: 'getTreasuryReport', args: sem ? { semester: sem } : {} };
@@ -19,7 +21,8 @@ function detectForcedTool(text) {
 
   const looksLikeReport =
     /\b(semester|attendance)\b/i.test(t) &&
-    /\b(report|pdf|certificate|card)\b/i.test(t);
+    /\b(report|pdf|certificate|card)\b/i.test(t) &&
+    !/treas|teas|tres/i.test(t); // never let a treasury-shaped message fall through to the attendance report
 
   const asksForAttendance =
     /\b(attendance|attend|nilikuwa|nimekuja)\b/i.test(t);

@@ -455,7 +455,9 @@ async function runPersonalTool(name, args, identity) {
       String(s || '').toLowerCase().replace(/[\s\-_]+/g, ' ').trim();
 
     if (wanted) {
-      if (/^(last|previous)(\s+semester)?$/.test(norm(wanted))) {
+      if (/^(this|current|the\s+current|the\s+one\s+now|now|active|the\s+active)(\s+semester)?$/.test(norm(wanted))) {
+        semester = allSemesters.find(s => s.isActiveSemester) || null;
+      } else if (/^(last|previous)(\s+semester)?$/.test(norm(wanted))) {
         const entries = await prisma.attendanceEntry.findMany({
           where: { userId: user.id },
           select: { signTime: true }
@@ -1270,7 +1272,13 @@ async function runPersonalTool(name, args, identity) {
 
         let semester = null;
         if (wanted) {
-          if (/^(last|previous)(\s+semester)?$/i.test(wanted.trim())) {
+          const lw = wanted.trim().toLowerCase();
+          // "this / current / the current one / now / active" → active semester
+          if (/^(this|current|the\s+current|the\s+current\s+one|the\s+one\s+now|now|active|the\s+active)(\s+semester)?$/i.test(lw)) {
+            semester = allSemesters.find((s) => s.isActiveSemester) || null;
+          }
+          // "last / previous" → most recent inactive semester
+          else if (/^(last|previous)(\s+semester)?$/i.test(lw)) {
             semester = allSemesters.find((s) => !s.isActiveSemester) || null;
           } else {
             const wantedTokens = tokens(wanted);
@@ -1295,7 +1303,9 @@ async function runPersonalTool(name, args, identity) {
         // If the user asked for a specific semester and we couldn't find it,
         // DON'T silently fall back to the active one — tell them.
         if (!semester) {
-          if (wanted && !/^(last|previous)(\s+semester)?$/i.test(wanted.trim())) {
+          const lw = wanted.trim().toLowerCase();
+          const isAlias = /^(this|current|the\s+current|the\s+current\s+one|the\s+one\s+now|now|active|the\s+active|last|previous)(\s+semester)?$/i.test(lw);
+          if (wanted && !isAlias) {
             const avail = allSemesters.map((s) => `- ${s.title}`).join('\n');
             return {
               message: `I couldn't find a semester matching "${wanted}".\n\nAvailable semesters:\n${avail}\n\nTry "Treasury report for <exact semester name>".`
