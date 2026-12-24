@@ -349,7 +349,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       let followUpTimer = null;
       if (slowTools.includes(forced.name)) {
-        await safeSend(bot, from, 'Okay, chill kidogo i Work on the report now. This can take less thaa minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on in right now. This can take less than a minute.');
         followUpTimer = setTimeout(() => {
           safeSend(bot, from, 'I am still working on it not long now.').catch(() => {});
         }, 45000);
@@ -393,7 +393,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     if (ai.action?.name) {
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       if (slowTools.includes(ai.action.name)) {
-        await safeSend(bot, from, 'Okay, chill kidogo i Work on the report now. This can take less than a minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on it right now. This can take less than a minute.');
       }
 
       const toolResult = await runPersonalTool(ai.action.name, ai.action.arguments || {}, identity);
