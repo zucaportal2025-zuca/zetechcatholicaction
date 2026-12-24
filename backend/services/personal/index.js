@@ -173,8 +173,10 @@ function detectForcedTool(text) {
     return { name: 'getAnnouncements', args: { limit: 5 } };
   }
 
-  // Hymn lyrics — capture the title
-  const hymnMatch = t.match(/lyrics?\s+(?:for|of)?\s*["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?/i);
+   // Hymn lyrics — support BOTH "lyrics for X" and "X lyrics"
+  const hymnMatch =
+    t.match(/lyrics?\s+(?:for|of)?\s*["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?/i) ||
+    t.match(/^["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?\s+lyrics?$/i);
   if (hymnMatch) {
     return { name: 'getHymnLyrics', args: { query: hymnMatch[1].trim() } };
   }
