@@ -49,6 +49,7 @@ async function findUserByPhone(phone) {
       fullName: true,
       membership_number: true,
       jumuiaId: true,
+      role: true,
       specialRole: true,
       email: true,
       phone: true
@@ -117,7 +118,9 @@ async function completeLinking(identity, text) {
       fullName: true,
       phone: true,
       membership_number: true,
-      jumuiaId: true
+      jumuiaId: true,
+      role: true,
+      specialRole: true
     }
   });
 

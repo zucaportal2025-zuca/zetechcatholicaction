@@ -100,6 +100,7 @@ function buildActionCatalog(identity) {
   if (hasExec) {
     lines.push('');
     lines.push('Executive actions (permission verified server-side):');
+    lines.push('- getTreasuryReport: send the treasury report PDF for a semester. Args: { "semester": "optional" }');
     lines.push('- getMyExecutiveRole: the caller\'s current executive position.');
     lines.push('- getMyJumuiaMembers: members of the jumuia the caller leads.');
     lines.push('- getMySemesterMembers: count of active semester registrations.');
@@ -115,7 +116,7 @@ function buildActionCatalog(identity) {
 function buildRules() {
   return (
     'Conversation rules:\n' +
-    '0. If the user asks for personal data (attendance, report, contributions, pledges, payments, profile, jumuia, tasks, minutes, semester, notifications, birthdays, badges), you MUST reply with ONLY the action tag, e.g. [ACTION:getSemesterReport]{}[/ACTION]. No text before or after. Never guess numbers.\n' +
+    '0. If the user asks for personal data (attendance, report, contributions, pledges, payments, profile, jumuia, tasks, minutes, semester, notifications, birthdays, badges) OR an executive asks for a treasury/treasurer report, you MUST reply with ONLY the action tag, e.g. [ACTION:getSemesterReport]{}[/ACTION]. No text before or after. Never guess numbers.\n' +
     '1. Speak like a friendly, knowledgeable human assistant. Be warm, conversational, and natural. Do not sound like a form or FAQ.\n' +
     '2. Never fabricate data, numbers, dates, names, or portal UI steps. Only describe actions and buttons that actually appear in the tool result or are confirmed in the portal links you were given. If the user wants to take an action (book, pay, register, join), explain only what the announcement or tool result says, then point them to the relevant portal page or ask them to confirm how they want to proceed. Do not invent form fields or menu names.\n' +
     '3. You decide when to call tools. If the user asks about something in the database (e.g., a trip, an event, announcements), call the matching action. Do not guess.\n' +

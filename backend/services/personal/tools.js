@@ -26,7 +26,8 @@ const MEMBER_TOOLS = [
 
 const EXEC_TOOLS = [
   'getTreasurerSummary', 'getMyExecutiveRole', 'getMyJumuiaMembers',
-  'getMySemesterMembers', 'getAttendanceOverview'
+  'getMySemesterMembers', 'getAttendanceOverview',
+  'getTreasuryReport'
 ];
 
 const ALL_TOOLS = [...MEMBER_TOOLS, ...EXEC_TOOLS];
@@ -39,6 +40,13 @@ function isExec(user) {
 function isTreasurer(user) {
   return user && (user.specialRole === 'treasurer' || user.role === 'admin');
 }
+function canViewTreasury(user) {
+  return user && (
+    user.role === 'admin' ||
+    user.specialRole === 'treasurer' ||
+    user.specialRole === 'secretary'
+  );
+}
 function isJumuiaLeader(user) {
   return user && (user.specialRole === 'jumuia_leader' || user.role === 'admin');
 }
@@ -49,7 +57,10 @@ async function runPersonalTool(name, args, identity) {
   }
 
   if (EXEC_TOOLS.includes(name) && !isExec(identity.user)) {
-    return { message: 'That information is only available to ZUCA executive members.' };
+    // getTreasuryReport has its own gate (admin / treasurer / secretary)
+    if (name !== 'getTreasuryReport') {
+      return { message: 'That information is only available to ZUCA executive members.' };
+    }
   }
 
   const user = identity.user;
@@ -1222,6 +1233,70 @@ async function runPersonalTool(name, args, identity) {
         lines.push(`Successful payments: ${payments}`);
         lines.push('', `Portal: ${FRONTEND}/treasurer`);
         return { message: lines.join('\n') };
+      }
+
+      case 'getTreasuryReport': {
+        console.log('[getTreasuryReport] user:', user.id, '| role:', user.role, '| specialRole:', user.specialRole, '| fullName:', user.fullName);
+        if (!canViewTreasury(user)) {
+          return { message: 'Treasury reports are only available to the treasurer, secretary, and admin.' };
+        }
+
+        const allSemesters = await prisma.schedule.findMany({
+          orderBy: { startDate: 'desc' },
+          select: {
+            id: true, title: true, startDate: true, endDate: true,
+            isActiveSemester: true, treasuryClosedAt: true, treasuryReopenCount: true
+          }
+        });
+        if (!allSemesters.length) return { message: 'No semester on record yet.' };
+
+        const wanted = String(args?.semester || args?.query || '').trim().toLowerCase();
+        const norm = (s) => String(s || '').toLowerCase().replace(/[\s\-_]+/g, ' ').trim();
+
+        let semester = null;
+        if (wanted) {
+          if (/^(last|previous)(\s+semester)?$/.test(norm(wanted))) {
+            semester = allSemesters.find((s) => !s.isActiveSemester) || null;
+          } else {
+            const w = norm(wanted);
+            semester = allSemesters.find((s) => norm(s.title).includes(w) || w.includes(norm(s.title))) || null;
+          }
+        }
+        if (!semester) semester = allSemesters.find((s) => s.isActiveSemester) || allSemesters[0];
+
+        const { buildSemesterReport } = require('../treasuryReportService');
+        const { generateTreasuryReportPDF } = require('../treasuryReportPDF');
+
+        const report = await buildSemesterReport(prisma, semester.id);
+        if (!report) return { message: 'Could not build the treasury report.' };
+
+        const pdfBuffer = await generateTreasuryReportPDF(report, { semester });
+
+        const safeSem = (semester.title || 'Semester').trim()
+          .replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, ' ');
+        const fileName = `ZUCA Treasury Report ${safeSem}.pdf`;
+
+        const b = report.balances || {};
+        let lines = [`*Treasury Report — ${semester.title}*`, ''];
+        lines.push(`Opening: KES ${fmt(b.opening)}`);
+        lines.push(`Total In: KES ${fmt(b.totalIn)}`);
+        lines.push(`Total Out: KES ${fmt(b.totalOut)}`);
+        lines.push(`Balance: KES ${fmt(b.closing)}`);
+        lines.push('');
+        lines.push(`*${report.transactionCount}* transactions across *${report.projects?.length || 0}* ${report.projects?.length === 1 ? 'project' : 'projects'}.`);
+        if (semester.treasuryClosedAt) {
+          lines.push('');
+          lines.push(`_Treasury closed${semester.treasuryReopenCount ? ` (reopened ${semester.treasuryReopenCount}x)` : ''}._`);
+        }
+
+        return {
+          message: lines.join('\n'),
+          sendDocument: {
+            buffer: pdfBuffer,
+            fileName,
+            mimetype: 'application/pdf'
+          }
+        };
       }
 
       default:

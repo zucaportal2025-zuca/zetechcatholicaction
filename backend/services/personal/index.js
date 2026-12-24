@@ -9,6 +9,14 @@ const { orgpolicy } = require('googleapis/build/src/apis/orgpolicy');
 function detectForcedTool(text) {
   const t = String(text || '').toLowerCase();
 
+  const treasuryMatch =
+    text.match(/(?:send|give|show|download|get|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:treasury|treasurer)\s+(?:report|summary|statement|pdf)(?:\s+(?:for|of)?\s*(.+))?/i) ||
+    text.match(/(?:treasury|treasurer)\s+(?:report|summary|statement|pdf)(?:\s+(?:for|of)?\s*(.+))?/i);
+  if (treasuryMatch) {
+    const sem = (treasuryMatch[1] || '').trim().replace(/["'*]/g, '');
+    return { name: 'getTreasuryReport', args: sem ? { semester: sem } : {} };
+  }
+
   const looksLikeReport =
     /\b(semester|attendance)\b/i.test(t) &&
     /\b(report|pdf|certificate|card)\b/i.test(t);
@@ -327,16 +335,27 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       pushName: identity.pushName
     };
 
-    const forced = /^(send|give|show|download)\s+(me\s+)?(my\s+)?(semester\s+)?report$/i.test(rawText)
-      ? { name: 'getSemesterReport', args: {} }
-      : null;
+    const forced = detectForcedTool(rawText);
 
     if (forced) {
       console.log('[personal] forced tool:', forced.name, forced.args);
+
+      // Tell the user we're working on it if this is a slow report tool
+      const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
+      let followUpTimer = null;
+      if (slowTools.includes(forced.name)) {
+        await safeSend(bot, from, 'Working on it — building your report now. This can take up to a minute.');
+        followUpTimer = setTimeout(() => {
+          safeSend(bot, from, 'Still building — almost there.').catch(() => {});
+        }, 45000);
+      }
+
       const toolResult = await runPersonalTool(forced.name, forced.args || {}, identity);
+      if (followUpTimer) clearTimeout(followUpTimer);
 
       if (toolResult?.sendDocument) {
         const doc = toolResult.sendDocument;
+        console.log('[personal] sending document:', doc.fileName, doc.mimetype, doc.buffer?.length);
         const caption = toolResult.message || 'Here is your document.';
         try {
           await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
@@ -367,10 +386,16 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     let reply = ai.content || '';
 
     if (ai.action?.name) {
+      const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
+      if (slowTools.includes(ai.action.name)) {
+        await safeSend(bot, from, 'Working on it — building your report now. This can take up to a minute.');
+      }
+
       const toolResult = await runPersonalTool(ai.action.name, ai.action.arguments || {}, identity);
 
       if (toolResult?.sendDocument) {
         const doc = toolResult.sendDocument;
+        console.log('[personal] sending document:', doc.fileName, doc.mimetype, doc.buffer?.length);
         const caption = toolResult.message || 'Here is your document.';
         try {
           await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
