@@ -748,22 +748,36 @@ async function runPersonalTool(name, args, identity) {
       }
 
       case 'getAnnouncements': {
+        const q = String(args?.query || args?.search || '').trim();
         const limit = Math.min(parseInt(args?.limit) || 5, 10);
+        const where = {
+          published: true,
+          OR: [{ jumuiaId: null }, { jumuiaId: user.jumuiaId }]
+        };
+
+        if (q) {
+          where.AND = [{
+            OR: [
+              { title: { contains: q, mode: 'insensitive' } },
+              { content: { contains: q, mode: 'insensitive' } }
+            ]
+          }];
+        }
+
         const items = await prisma.announcement.findMany({
-          where: {
-            published: true,
-            OR: [{ jumuiaId: null }, { jumuiaId: user.jumuiaId }]
-          },
+          where,
           orderBy: { createdAt: 'desc' },
           take: limit
         });
 
-        if (!items.length) return { message: 'No announcements right now.' };
+        if (!items.length) {
+          return { message: q ? `No announcements matching "${q}".` : 'No announcements right now.' };
+        }
 
-        let lines = ['*Latest Announcements*', ''];
+        let lines = [q ? `*Announcements matching "${q}"*` : '*Latest Announcements*', ''];
         items.forEach(a => {
           lines.push(`*${a.title}*`);
-          lines.push(trunc(a.content, 200));
+          lines.push(trunc(a.content, 800));
           lines.push('');
         });
         lines.push(`Portal: ${FRONTEND}/dashboard`);

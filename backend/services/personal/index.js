@@ -289,6 +289,11 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
   if (isDuplicate(msg?.key?.id)) return;
   if (isRateLimited(sender)) return;
 
+  const rawText = String(text || '').trim();
+  if (/^(hey\s*(zuca|zp)\s*ai\s*here)/i.test(rawText) || /I can help you with anything/i.test(rawText)) {
+    return;
+  }
+
   try {
     await safeTyping(bot, from);
 
@@ -322,7 +327,10 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       pushName: identity.pushName
     };
 
-    const forced = detectForcedTool(text);
+    const forced = /^(send|give|show|download)\s+(me\s+)?(my\s+)?(semester\s+)?report$/i.test(rawText)
+      ? { name: 'getSemesterReport', args: {} }
+      : null;
+
     if (forced) {
       console.log('[personal] forced tool:', forced.name, forced.args);
       const toolResult = await runPersonalTool(forced.name, forced.args || {}, identity);
@@ -373,7 +381,13 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
         await saveMemory(from, text, caption);
         return;
       } else if (toolResult?.message) {
-        reply = toolResult.message;
+        const followUp = [
+          ...messages,
+          { role: 'assistant', content: `[ACTION:${ai.action.name}]${JSON.stringify(ai.action.arguments || {})}[/ACTION]` },
+          { role: 'user', content: `TOOL RESULT:\n${toolResult.message}\n\nNow reply to the user naturally using only these facts. Do not mention tools or the database. Do not invent anything.` }
+        ];
+        const rewritten = await callAI(followUp, userContext, mode);
+        reply = rewritten?.content || toolResult.message;
       }
     }
 
