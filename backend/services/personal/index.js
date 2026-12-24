@@ -349,9 +349,9 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       let followUpTimer = null;
       if (slowTools.includes(forced.name)) {
-        await safeSend(bot, from, 'Working on it — building your report now. This can take up to a minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on the report now. This can take less thaa minute.');
         followUpTimer = setTimeout(() => {
-          safeSend(bot, from, 'Still building — almost there.').catch(() => {});
+          safeSend(bot, from, 'I am still working on it not long now.').catch(() => {});
         }, 45000);
       }
 
@@ -393,7 +393,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     if (ai.action?.name) {
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       if (slowTools.includes(ai.action.name)) {
-        await safeSend(bot, from, 'Working on it — building your report now. This can take up to a minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on the report now. This can take less than a minute.');
       }
 
       const toolResult = await runPersonalTool(ai.action.name, ai.action.arguments || {}, identity);
@@ -425,7 +425,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       if (wantsPrivateData(text)) {
         reply = 'I did not find that data. Please check the portal: https://www.zetechcatholicaction.com/dashboard';
       } else {
-        reply = 'How can I help you today?';
+        reply = 'Give me a few minutes i will get back to you.';
       }
     }
 
