@@ -1317,13 +1317,13 @@ async function runPersonalTool(name, args, identity) {
         const fileName = `ZUCA Treasury Report ${safeSem}.pdf`;
 
         const b = report.balances || {};
-        let lines = [`*Treasury Report — ${semester.title}*`, ''];
+        let lines = [`*ZUCA TREASURY REPORT FOR: — ${semester.title}*`, ''];
         lines.push(`Opening: KES ${fmt(b.opening)}`);
         lines.push(`Total In: KES ${fmt(b.totalIn)}`);
         lines.push(`Total Out: KES ${fmt(b.totalOut)}`);
         lines.push(`Balance: KES ${fmt(b.closing)}`);
         lines.push('');
-        lines.push(`*${report.transactionCount}* transactions across *${report.projects?.length || 0}* ${report.projects?.length === 1 ? 'project' : 'projects'}.`);
+        lines.push(`*${report.transactionCount}* transactions inclusive of *${report.projects?.length || 0}* ${report.projects?.length === 1 ? 'project' : 'projects'}.`);
         if (semester.treasuryClosedAt) {
           lines.push('');
           lines.push(`_Treasury closed${semester.treasuryReopenCount ? ` (reopened ${semester.treasuryReopenCount}x)` : ''}._`);
