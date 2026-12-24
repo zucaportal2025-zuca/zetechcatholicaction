@@ -1250,19 +1250,59 @@ async function runPersonalTool(name, args, identity) {
         });
         if (!allSemesters.length) return { message: 'No semester on record yet.' };
 
-        const wanted = String(args?.semester || args?.query || '').trim().toLowerCase();
-        const norm = (s) => String(s || '').toLowerCase().replace(/[\s\-_]+/g, ' ').trim();
+        const wanted = String(args?.semester || args?.query || '').trim();
+        const norm = (s) => String(s || '')
+          .toLowerCase()
+          .replace(/[\s\-_]+/g, ' ')
+          .replace(/\bjan\b/g, 'january').replace(/\bfeb\b/g, 'february')
+          .replace(/\bmar\b/g, 'march').replace(/\bapr\b/g, 'april')
+          .replace(/\bjun\b/g, 'june').replace(/\bjul\b/g, 'july')
+          .replace(/\baug\b/g, 'august').replace(/\bsept?\b/g, 'september')
+          .replace(/\boct\b/g, 'october').replace(/\bnov\b/g, 'november')
+          .replace(/\bdec\b/g, 'december')
+          .trim();
+
+        // Token-based match: ignore years and the word "semester".
+        // "may august semester" should match "MAY - AUGUST 2026 SEMESTER".
+        const tokens = (s) => norm(s)
+          .split(' ')
+          .filter((t) => t && t !== 'semester' && !/^\d{4}$/.test(t));
 
         let semester = null;
         if (wanted) {
-          if (/^(last|previous)(\s+semester)?$/.test(norm(wanted))) {
+          if (/^(last|previous)(\s+semester)?$/i.test(wanted.trim())) {
             semester = allSemesters.find((s) => !s.isActiveSemester) || null;
           } else {
-            const w = norm(wanted);
-            semester = allSemesters.find((s) => norm(s.title).includes(w) || w.includes(norm(s.title))) || null;
+            const wantedTokens = tokens(wanted);
+            if (wantedTokens.length) {
+              // Score each semester by how many wanted tokens it contains
+              let best = null;
+              let bestScore = 0;
+              for (const s of allSemesters) {
+                const titleTokens = tokens(s.title);
+                const score = wantedTokens.filter((t) => titleTokens.includes(t)).length;
+                // Require ALL wanted tokens to be present to avoid partial matches
+                if (score === wantedTokens.length && score > bestScore) {
+                  best = s;
+                  bestScore = score;
+                }
+              }
+              semester = best;
+            }
           }
         }
-        if (!semester) semester = allSemesters.find((s) => s.isActiveSemester) || allSemesters[0];
+
+        // If the user asked for a specific semester and we couldn't find it,
+        // DON'T silently fall back to the active one — tell them.
+        if (!semester) {
+          if (wanted && !/^(last|previous)(\s+semester)?$/i.test(wanted.trim())) {
+            const avail = allSemesters.map((s) => `- ${s.title}`).join('\n');
+            return {
+              message: `I couldn't find a semester matching "${wanted}".\n\nAvailable semesters:\n${avail}\n\nTry "Treasury report for <exact semester name>".`
+            };
+          }
+          semester = allSemesters.find((s) => s.isActiveSemester) || allSemesters[0];
+        }
 
         const { buildSemesterReport } = require('../treasuryReportService');
         const { generateTreasuryReportPDF } = require('../treasuryReportPDF');
