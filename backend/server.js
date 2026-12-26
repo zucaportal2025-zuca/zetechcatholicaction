@@ -537,6 +537,7 @@ const allowedOrigins = [
   "http://192.168.100.141:5173",
   "https://zetechcatholic.vercel.app",
   "https://zuca-backend-iw9p.onrender.com",
+  "https://backend.zetechcatholicaction.com",
   "https://zucaportal.onrender.com",
   "https://zetechcatholicaction.com",
   "https://www.zetechcatholicaction.com",

@@ -6,7 +6,7 @@ const fs = require('fs');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
-const BASE_URL = 'https://zuca-backend-iw9p.onrender.com';
+const BASE_URL = 'https://backend.zetechcatholicaction.com';
 // Or local: const BASE_URL = 'http://localhost:5000';
 
 async function downloadReport() {
