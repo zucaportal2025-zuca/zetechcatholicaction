@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
 const puppeteer = require('puppeteer');
+const path = require('path');
+const os = require('os');
 const prisma = new PrismaClient();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'zuca_super_secret_key';
@@ -130,12 +132,56 @@ async function findMassByQuery(query) {
 }
 
 function getChromePath() {
-  // Local dev (Windows) — use the system Chrome we confirmed is installed
   if (process.platform === 'win32') {
     return 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
   }
-  // Render/Linux — use Puppeteer's downloaded Chromium (default)
   return undefined;
+}
+
+/* =========================================================
+   SHARED BROWSER — launched once, reused for every booklet.
+   Saves ~300MB per request (only a page is opened/closed).
+========================================================= */
+let sharedBrowser = null;
+let browserLaunching = null;
+
+async function getSharedBrowser() {
+  if (sharedBrowser && sharedBrowser.isConnected()) return sharedBrowser;
+  if (browserLaunching) return browserLaunching;
+
+  browserLaunching = puppeteer
+    .launch({
+      executablePath: getChromePath(),
+      headless: 'new',
+      userDataDir: path.join(os.tmpdir(), 'zuca-puppeteer-profile'),
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-extensions',
+        '--disable-accelerated-2d-canvas',
+        '--no-zygote',
+        '--single-process',
+      ],
+    })
+    .then((b) => {
+      sharedBrowser = b;
+      browserLaunching = null;
+
+      b.on('disconnected', () => {
+        console.log('[booklet] Browser disconnected — will relaunch on next request');
+        sharedBrowser = null;
+      });
+
+      return b;
+    })
+    .catch((err) => {
+      browserLaunching = null;
+      throw err;
+    });
+
+  return browserLaunching;
 }
 
 async function generateMassBooklet(query) {
@@ -145,20 +191,29 @@ async function generateMassBooklet(query) {
   const token = internalToken();
   const url = `${FRONTEND}/booklet/${mass.id}/print?token=${encodeURIComponent(token)}&paper=A4&cols=2`;
 
-  const browser = await puppeteer.launch({
-    executablePath: getChromePath(),
-    headless: 'new',
-    userDataDir: require('path').join(require('os').tmpdir(), 'zuca-puppeteer-profile'),
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-extensions',
-    ],
-  });
+  let browser;
+  try {
+    browser = await getSharedBrowser();
+  } catch (err) {
+    // If shared browser fails to launch, fall back to a one-off browser
+    console.error('[booklet] shared browser failed, falling back:', err.message);
+    browser = await puppeteer.launch({
+      executablePath: getChromePath(),
+      headless: 'new',
+      userDataDir: path.join(os.tmpdir(), `zuca-puppeteer-fallback-${Date.now()}`),
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-extensions',
+      ],
+    });
+  }
+
+  const page = await browser.newPage();
 
   try {
-    const page = await browser.newPage();
     page.setDefaultNavigationTimeout(30000);
 
     await page.goto(url, { waitUntil: 'networkidle0' });
@@ -182,7 +237,7 @@ async function generateMassBooklet(query) {
       program: mass,
     };
   } finally {
-    await browser.close();
+    await page.close().catch(() => {});
   }
 }
 
