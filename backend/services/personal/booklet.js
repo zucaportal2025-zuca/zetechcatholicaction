@@ -146,7 +146,19 @@ let sharedBrowser = null;
 let browserLaunching = null;
 
 async function getSharedBrowser() {
-  if (sharedBrowser && sharedBrowser.isConnected()) return sharedBrowser;
+  // If we have a browser, probe it by opening & closing a page.
+  // If the probe fails, the browser is dead — relaunch.
+  if (sharedBrowser) {
+    try {
+      const probe = await sharedBrowser.newPage();
+      await probe.close();
+      return sharedBrowser;
+    } catch (err) {
+      console.log('[booklet] Shared browser dead, relaunching:', err.message);
+      sharedBrowser = null;
+    }
+  }
+
   if (browserLaunching) return browserLaunching;
 
   browserLaunching = puppeteer
@@ -161,8 +173,13 @@ async function getSharedBrowser() {
         '--disable-gpu',
         '--disable-extensions',
         '--disable-accelerated-2d-canvas',
+        '--disable-background-networking',
+        '--disable-background-timer-throttling',
+        '--disable-features=Translate,BackForwardCache,AcceptCHFrame,MediaRouter,OptimizationHints',
         '--no-zygote',
         '--single-process',
+        '--memory-pressure-off',
+        '--js-flags=--max-old-space-size=96',
       ],
     })
     .then((b) => {
@@ -170,7 +187,7 @@ async function getSharedBrowser() {
       browserLaunching = null;
 
       b.on('disconnected', () => {
-        console.log('[booklet] Browser disconnected — will relaunch on next request');
+        console.log('[booklet] Browser disconnected');
         sharedBrowser = null;
       });
 
