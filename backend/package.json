@@ -5,16 +5,15 @@
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "nodemon server.js",
-    "start": "node server.js",
-    "postinstall": "npx puppeteer browsers install chrome",
-    "build": "prisma generate && prisma migrate deploy",
-    "postbuild": "node clean-and-repopulate-all.js",
-    "populate": "node clean-and-repopulate-all.js",
-    "populate:dev": "node clean-and-repopulate-all.js",
-    "db:push": "prisma db push",
-    "db:seed": "node prisma/seed.js"
-  },
+  "dev": "nodemon server.js",
+  "start": "node server.js",
+  "build": "prisma generate && prisma migrate deploy && npx puppeteer browsers install chrome",
+  "postbuild": "node clean-and-repopulate-all.js",
+  "populate": "node clean-and-repopulate-all.js",
+  "populate:dev": "node clean-and-repopulate-all.js",
+  "db:push": "prisma db push",
+  "db:seed": "node prisma/seed.js"
+},
   "author": "ZUCA",
   "license": "ISC",
   "dependencies": {
