@@ -9017,11 +9017,26 @@ app.get("/api/admin/mass-programs", authenticate, async (req, res) => {
 
     const programs = await prisma.massProgram.findMany({
       orderBy: { date: "desc" },
-      include: { 
-        songs: { 
-          include: { song: true }
-          // Remove orderBy if createdAt doesn't exist
-        } 
+      select: {
+        id: true,
+        date: true,
+        venue: true,
+        coverImageUrl: true,
+        showCoverText: true,
+        coverTextColor: true,
+        createdAt: true,
+        updatedAt: true,
+        songs: {
+          select: {
+            type: true,
+            song: {
+              select: {
+                title: true,
+                reference: true
+              }
+            }
+          }
+        }
       },
     });
 
@@ -9098,51 +9113,82 @@ app.post("/api/admin/mass-programs", authenticate, async (req, res) => {
   }
 });
 
+    // ===== Flatten all songs to save =====
+    const allToSave = [];
     for (const [type, value] of Object.entries(songsData)) {
       if (!value || value.trim() === "") continue;
-      
-      const songTitles = value.includes(';') 
+      const songTitles = value.includes(';')
         ? value.split(';').map(s => s.trim()).filter(s => s)
         : [value.trim()];
-      
-      for (const songTitle of songTitles) {
-        let song = await prisma.song.findFirst({ 
-          where: { 
-            title: {
-              equals: songTitle,
-              mode: 'insensitive'
-            }
-          } 
-        });
-
-        if (!song) {
-          song = await prisma.song.create({ 
-            data: { 
-              title: songTitle,
-              composer: "",
-              lyrics: "[Pending - Add lyrics]",
-              reference: ""
-            } 
-          });
-          
-          await prisma.pendingSong.create({
-            data: {
-              title: songTitle,
-              type: type,
-              programId: newProgram.id,
-              status: "pending"
-            }
-          });
-        }
-        
-        await prisma.massProgramSong.create({
-          data: {
-            type,
-            massProgramId: newProgram.id,
-            songId: song.id
-          }
-        });
+      for (const title of songTitles) {
+        allToSave.push({ type, title });
       }
+    }
+
+    if (allToSave.length > 0) {
+      const uniqueTitles = [...new Set(allToSave.map(s => s.title))];
+
+      const existingSongs = await prisma.song.findMany({
+        where: {
+          OR: uniqueTitles.map(title => ({
+            title: { equals: title, mode: 'insensitive' }
+          }))
+        }
+      });
+
+      const songByTitle = new Map();
+      for (const s of existingSongs) {
+        songByTitle.set(s.title.toLowerCase(), s);
+      }
+
+      const missingTitles = uniqueTitles.filter(
+        t => !songByTitle.has(t.toLowerCase())
+      );
+
+      let newlyCreatedSongs = [];
+      if (missingTitles.length > 0) {
+        console.log(`📝 Creating ${missingTitles.length} new songs`);
+        newlyCreatedSongs = await Promise.all(
+          missingTitles.map(title =>
+            prisma.song.create({
+              data: {
+                title,
+                composer: "",
+                lyrics: "[Pending - Add lyrics]",
+                reference: ""
+              }
+            })
+          )
+        );
+        for (const s of newlyCreatedSongs) {
+          songByTitle.set(s.title.toLowerCase(), s);
+        }
+      }
+
+      if (newlyCreatedSongs.length > 0) {
+        await Promise.all(
+          newlyCreatedSongs.map(song =>
+            prisma.pendingSong.create({
+              data: {
+                title: song.title,
+                type: allToSave.find(s => s.title.toLowerCase() === song.title.toLowerCase())?.type || "unknown",
+                programId: newProgram.id,
+                status: "pending"
+              }
+            })
+          )
+        );
+      }
+
+      await prisma.massProgramSong.createMany({
+        data: allToSave.map(({ type, title }) => ({
+          type,
+          massProgramId: newProgram.id,
+          songId: songByTitle.get(title.toLowerCase()).id
+        }))
+      });
+
+      console.log(`✅ Saved ${allToSave.length} songs in batch`);
     }
 
     const completeProgram = await prisma.massProgram.findUnique({
@@ -9241,64 +9287,91 @@ app.put("/api/admin/mass-programs/:id", authenticate, async (req, res) => {
   }
 });
 
-    // Delete  songs
-    await prisma.massProgramSong.deleteMany({ 
-      where: { massProgramId: id } 
+    // Delete old song links
+    await prisma.massProgramSong.deleteMany({
+      where: { massProgramId: id }
     });
 
-    // ========== FIXED: NO REMATCHING - JUST SAVE EXACTLY WHAT WAS GIVEN ==========
+    // ===== Flatten all songs to save =====
+    const allToSave = [];
     for (const [type, value] of Object.entries(songsData)) {
       if (!value || value.trim() === "") continue;
-      
-      // Split into individual song titles
-      const songTitles = value.includes(';') 
+      const songTitles = value.includes(';')
         ? value.split(';').map(s => s.trim()).filter(s => s)
         : [value.trim()];
-      
-      console.log(`📝 Saving ${songTitles.length} songs for ${type}:`, songTitles);
-      
-      // Process each song - NO SEARCHING/MATCHING
-      for (const songTitle of songTitles) {
-        // FIRST: Try to find existing song with EXACT title
-        let song = await prisma.song.findFirst({ 
-          where: { 
-            title: {
-              equals: songTitle,
-              mode: 'insensitive'
-            }
-          } 
-        });
-
-        // If NOT found, create a NEW song - NO PARTIAL MATCHING
-        if (!song) {
-          song = await prisma.song.create({ 
-            data: { 
-              title: songTitle,
-              composer: "",
-              lyrics: "[Pending - Add lyrics]",
-              reference: ""
-            } 
-          });
-          
-          await prisma.pendingSong.create({
-            data: {
-              title: songTitle,
-              type: type,
-              programId: id,
-              status: "pending"
-            }
-          });
-        }
-        
-        // Create the relationship
-        await prisma.massProgramSong.create({
-          data: {
-            type,
-            massProgramId: id,
-            songId: song.id
-          }
-        });
+      for (const title of songTitles) {
+        allToSave.push({ type, title });
       }
+    }
+
+    if (allToSave.length > 0) {
+      const uniqueTitles = [...new Set(allToSave.map(s => s.title))];
+
+      // Look up all songs in ONE query
+      const existingSongs = await prisma.song.findMany({
+        where: {
+          OR: uniqueTitles.map(title => ({
+            title: { equals: title, mode: 'insensitive' }
+          }))
+        }
+      });
+
+      const songByTitle = new Map();
+      for (const s of existingSongs) {
+        songByTitle.set(s.title.toLowerCase(), s);
+      }
+
+      // Create missing songs in PARALLEL
+      const missingTitles = uniqueTitles.filter(
+        t => !songByTitle.has(t.toLowerCase())
+      );
+
+      let newlyCreatedSongs = [];
+      if (missingTitles.length > 0) {
+        console.log(`📝 Creating ${missingTitles.length} new songs`);
+        newlyCreatedSongs = await Promise.all(
+          missingTitles.map(title =>
+            prisma.song.create({
+              data: {
+                title,
+                composer: "",
+                lyrics: "[Pending - Add lyrics]",
+                reference: ""
+              }
+            })
+          )
+        );
+        for (const s of newlyCreatedSongs) {
+          songByTitle.set(s.title.toLowerCase(), s);
+        }
+      }
+
+      // Create pendingSong entries in PARALLEL
+      if (newlyCreatedSongs.length > 0) {
+        await Promise.all(
+          newlyCreatedSongs.map(song =>
+            prisma.pendingSong.create({
+              data: {
+                title: song.title,
+                type: allToSave.find(s => s.title.toLowerCase() === song.title.toLowerCase())?.type || "unknown",
+                programId: id,
+                status: "pending"
+              }
+            })
+          )
+        );
+      }
+
+      // Create ALL links in ONE query
+      await prisma.massProgramSong.createMany({
+        data: allToSave.map(({ type, title }) => ({
+          type,
+          massProgramId: id,
+          songId: songByTitle.get(title.toLowerCase()).id
+        }))
+      });
+
+      console.log(`✅ Saved ${allToSave.length} songs in batch`);
     }
 
     // Fetch updated program with songs
@@ -9360,6 +9433,7 @@ app.put("/api/admin/mass-programs/:id", authenticate, async (req, res) => {
 
 // GET /api/mass-programs/:id/booklet-data - Get program with full lyrics
 app.get("/api/mass-programs/:id/booklet-data", authenticate, async (req, res) => {
+  const T0 = Date.now();
   try {
     const { id } = req.params;
     
@@ -9371,11 +9445,13 @@ app.get("/api/mass-programs/:id/booklet-data", authenticate, async (req, res) =>
       include: {
         songs: {
           include: {
-            song: true  // Get the actual song with lyrics
+            song: true
           }
         }
       }
     });
+
+    console.log(`⏱️ [booklet-data] query took: ${Date.now() - T0}ms`);
     
     if (!program) {
       return res.status(404).json({ error: "Program not found" });
@@ -9546,6 +9622,63 @@ app.get("/api/mass-programs/:id/booklet-preview", authenticate, async (req, res)
     res.status(500).json({ error: err.message });
   }
 });
+
+// ==================== BOOKLET PDF UPLOAD (Cloudinary) ====================
+// POST /api/mass-programs/:id/booklet-pdf
+// Body: raw PDF bytes (Content-Type: application/pdf)
+// Uploads to Cloudinary → saves URL on the MassProgram
+app.post(
+  "/api/mass-programs/:id/booklet-pdf",
+  express.raw({ type: "application/pdf", limit: "15mb" }),
+  authenticate,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const pdfBuffer = req.body;
+
+      if (!pdfBuffer || !Buffer.isBuffer(pdfBuffer) || pdfBuffer.length < 100) {
+        return res.status(400).json({ error: "No valid PDF received" });
+      }
+
+      const program = await prisma.massProgram.findUnique({ where: { id } });
+      if (!program) {
+        return res.status(404).json({ error: "Program not found" });
+      }
+
+      // Upload to Cloudinary using upload_stream (same pattern as birthday photos)
+      const uploadResult = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          {
+            folder: "zuca/mass_booklets",
+            public_id: `mass-booklet-${id}`,
+            resource_type: "raw",       // raw = PDFs, NOT image
+            overwrite: true,
+            format: "pdf",
+          },
+          (error, result) => {
+            if (error) reject(error);
+            else resolve(result);
+          }
+        );
+        stream.end(pdfBuffer);
+      });
+
+      await prisma.massProgram.update({
+        where: { id },
+        data: {
+          bookletPdfUrl: uploadResult.secure_url,
+          bookletPdfUpdatedAt: new Date(),
+        },
+      });
+
+      console.log(`[booklet-pdf] Uploaded for ${id}: ${uploadResult.secure_url}`);
+      res.json({ success: true, url: uploadResult.secure_url });
+    } catch (err) {
+      console.error("[booklet-pdf] error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
 
 console.log("✅ Mass Program Booklet API routes loaded");
 // DELETE mass program (admin/choir moderator only)

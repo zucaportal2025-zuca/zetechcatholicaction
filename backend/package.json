@@ -5,17 +5,17 @@
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
-  "dev": "nodemon server.js",
-  "start": "node server.js",
-  "build": "prisma generate && prisma migrate deploy && npx puppeteer browsers install chrome",
-  "postbuild": "node clean-and-repopulate-all.js",
-  "populate": "node clean-and-repopulate-all.js",
-  "populate:dev": "node clean-and-repopulate-all.js",
-  "db:push": "prisma db push",
-  "db:seed": "node prisma/seed.js"
-},
+    "dev": "nodemon server.js",
+    "start": "node server.js",
+    "build": "prisma generate && prisma migrate deploy && npx puppeteer browsers install chrome",
+    "postbuild": "node clean-and-repopulate-all.js",
+    "populate": "node clean-and-repopulate-all.js",
+    "populate:dev": "node clean-and-repopulate-all.js",
+    "db:push": "prisma db push",
+    "db:seed": "node prisma/seed.js"
+  },
   "author": "ZUCA",
-  "license": "ISC", 
+  "license": "ISC",
   "dependencies": {
     "@codexcommunion/prayer-collection": "^2.1.3",
     "@google/generative-ai": "^0.24.1",
@@ -58,6 +58,7 @@
     "socket.io-client": "^4.8.3",
     "web-push": "^3.6.7",
     "whatsapp-web.js": "^1.34.7",
+    "wkhtmltopdf": "^0.4.0",
     "xlsx": "^0.18.5",
     "xml2js": "^0.6.2"
   },

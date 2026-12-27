@@ -298,6 +298,8 @@ model MassProgram {
   coverImageUrl String?
    showCoverText   Boolean  @default(true)
  coverTextColor  String   @default("#FFD700")
+   bookletPdfUrl        String?
+  bookletPdfUpdatedAt  DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 
