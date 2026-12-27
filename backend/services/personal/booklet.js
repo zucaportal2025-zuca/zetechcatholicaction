@@ -207,6 +207,8 @@ async function generateMassBooklet(query) {
         '--disable-dev-shm-usage',
         '--disable-gpu',
         '--disable-extensions',
+        '--memory-pressure-off',
+'--js-flags=--max-old-space-size=128',
       ],
     });
   }
