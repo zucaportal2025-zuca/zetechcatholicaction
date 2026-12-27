@@ -9,11 +9,23 @@ router.get('/', authenticateDM, async (req, res) => {
   try {
     const userId = req.user.userId;
 
+    // Check the user still exists (stale token / deleted user guard)
+    const userExists = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true }
+    });
+
+    if (!userExists) {
+      return res.status(401).json({
+        error: 'User not found. Please log in again.',
+        code: 'STALE_SESSION'
+      });
+    }
+
     let settings = await prisma.dMSettings.findUnique({
       where: { userId }
     });
 
-    // If no settings exist, create default ones
     if (!settings) {
       settings = await prisma.dMSettings.create({
         data: {
