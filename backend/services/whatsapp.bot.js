@@ -1573,6 +1573,70 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
       // =============================================
       if (isMentioned) {
         console.log(`🤖 Bot mentioned/replied! Processing with AI...`);
+
+        // =============================================
+        // 🔥 NEW: Check for booklet requests in groups
+        // Reuse the same logic as DM — just send to group
+        // =============================================
+        try {
+          const { detectForcedTool } = require('./personal');
+          const forced = detectForcedTool(text);
+
+          if (forced && forced.name === 'sendMassBooklet') {
+            console.log(`[group] booklet request:`, forced.args);
+
+            // Resolve the sender's identity (same as DM)
+            const { resolveIdentity } = require('./personal/identity');
+            const identity = await resolveIdentity(sender, msg?.pushName, this.sock);
+
+            if (!identity.linked) {
+              await this.sendToSpecificGroup(
+                from,
+                '👋 You need to link your account first. Send me a direct message to get started.'
+              );
+              return;
+            }
+
+            // Run the same tool as DM
+            const { runPersonalTool } = require('./personal/tools');
+            const toolResult = await runPersonalTool(
+              forced.name,
+              forced.args || {},
+              identity
+            );
+
+            if (toolResult?.sendDocument) {
+              const doc = toolResult.sendDocument;
+              const caption = toolResult.message || 'Here is your booklet.';
+
+              // Send the PDF TO THE GROUP (not DM)
+              try {
+                await this.sock.sendMessage(from, {
+                  document: doc.buffer,
+                  fileName: doc.fileName,
+                  mimetype: doc.mimetype || 'application/pdf',
+                  caption,
+                });
+                console.log(`📄 Booklet sent to group ${from}`);
+              } catch (sendErr) {
+                console.error('[group] booklet send failed:', sendErr.message);
+                await this.sendToSpecificGroup(from, 'Could not send the booklet right now.');
+              }
+              return;
+            }
+
+            // If no document — send text error from tool result
+            if (toolResult?.message) {
+              await this.sendToSpecificGroup(from, toolResult.message);
+              return;
+            }
+          }
+        } catch (bookletErr) {
+          console.error('[group] booklet error:', bookletErr.message);
+          // fall through to AI
+        }
+
+        // Otherwise — existing AI logic
         await this.handleAIMention(from, text, msg);
         return;
       }

@@ -452,4 +452,4 @@ async function handleLinkingCancel(sender, sock) {
   return false;
 }
 
-module.exports = { handlePersonalDM, handleLinkingCancel };
+module.exports = { handlePersonalDM, handleLinkingCancel, detectForcedTool };
