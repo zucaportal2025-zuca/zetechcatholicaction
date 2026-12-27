@@ -1083,8 +1083,11 @@ ${(conversationHistory || []).slice(-5).map(m => `${m.role}: ${m.content}`).join
   → [ACTION:get_upcoming_masses]{"limit":10}[/ACTION]
   - "booklet", "full booklet", "send booklet for X", "mass booklet", "program booklet"
   → [ACTION:sendMassBooklet]{"query":"X"}[/ACTION]
+
+  - "mass program for X", "I want mass program for X", "mass program"
+→ [ACTION:sendMassBooklet]{"query":"X"}[/ACTION]
   
-- "mass", "mass times", "when is mass", "next mass", "mass program"
+- "mass", "mass times", "when is mass", "next mass"
   → [ACTION:get_upcoming_masses]{"limit":5}[/ACTION]
   
 - "readings", "today's readings", "mass readings"

@@ -91,6 +91,23 @@ function detectForcedTool(text) {
 
   // Booklet request — checked first because it's specific
   const bookletMatch = text.match(/(?:send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?booklet(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
+  // Also match "mass program for X" — no "booklet" word needed
+const massProgramMatch = text.match(/(?:i\s+want|send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?program(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
+if (massProgramMatch) {
+  const query = (massProgramMatch[1] || '').trim().replace(/\*+/g, '').trim();
+  if (query && query.length > 2) {
+    return { name: 'sendMassBooklet', args: { query } };
+  }
+}
+
+// Also match "I want mass program for X" (without leading "send")
+const massProgramWantMatch = text.match(/(?:i\s+want|need)\s+(?:the\s+)?(?:mass\s+)?program\s+(?:for|of|on)\s+["']?(.+?)["']?$/i);
+if (massProgramWantMatch) {
+  const query = (massProgramWantMatch[1] || '').trim().replace(/\*+/g, '').trim();
+  if (query && query.length > 2) {
+    return { name: 'sendMassBooklet', args: { query } };
+  }
+}
   if (bookletMatch) {
     const query = (bookletMatch[1] || '').trim().replace(/\*+/g, '').trim();
     if (query && query.length > 2) {
