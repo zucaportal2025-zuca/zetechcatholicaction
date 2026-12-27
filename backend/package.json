@@ -15,7 +15,7 @@
   "db:seed": "node prisma/seed.js"
 },
   "author": "ZUCA",
-  "license": "ISC",
+  "license": "ISC", 
   "dependencies": {
     "@codexcommunion/prayer-collection": "^2.1.3",
     "@google/generative-ai": "^0.24.1",
