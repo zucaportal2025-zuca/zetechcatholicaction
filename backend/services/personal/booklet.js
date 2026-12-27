@@ -5,6 +5,13 @@ const prisma = new PrismaClient();
 const JWT_SECRET = process.env.JWT_SECRET || 'zuca_super_secret_key';
 const PORT = process.env.PORT || 5000;
 
+
+const safeFilePart = (value) =>
+  String(value || "")
+    .replace(/[\\/?%*:|"<>]/g, "-")
+    .replace(/[\r\n]+/g, " ")
+    .trim() || "Mass";
+
 const fmtDate = (dt) =>
   dt
     ? new Date(dt).toLocaleDateString('en-US', {
@@ -128,10 +135,18 @@ async function generateMassBooklet(query) {
   }
   const buffer = Buffer.from(await response.arrayBuffer());
 
-  const dateStr = new Date(mass.date).toISOString().slice(0, 10);
+  const formattedDate = new Date(mass.date).toLocaleDateString("en-US", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+  const venueName = safeFilePart(mass.venue || "Mass");
+  const datePart = safeFilePart(formattedDate);
+
   return {
     buffer,
-    fileName: `ZUCA-Mass-Booklet-${dateStr}.pdf`,
+    fileName: `${venueName} PROG BOOKLET ${datePart}.A4.pdf`,
     program: mass,
   };
 }
