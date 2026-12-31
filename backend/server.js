@@ -8522,7 +8522,42 @@ app.use("/api/attendance", attendanceRoutes);
 app.use(monitoringMiddleware);
 global.systemMonitor = systemMonitor;
 
+// GET /api/mass-programs/:id/cover - Proxy the cover image (PUBLIC so <img> can load it)
+app.get("/api/mass-programs/:id/cover", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const program = await prisma.massProgram.findUnique({
+      where: { id },
+      select: { coverImageUrl: true },
+    });
 
+    if (!program) return res.status(404).json({ error: "Program not found" });
+    if (!program.coverImageUrl) return res.status(404).json({ error: "No cover image" });
+
+    if (program.coverImageUrl.startsWith("data:image/")) {
+      const [meta, b64] = program.coverImageUrl.split(",");
+      const mime = meta.match(/data:([^;]+)/)?.[1] || "image/jpeg";
+      res.set("Content-Type", mime);
+      return res.send(Buffer.from(b64, "base64"));
+    }
+
+    const upstream = await fetch(program.coverImageUrl, {
+      headers: { "User-Agent": "zuca-booklet-cover-proxy/1.0" },
+    });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: `Cover fetch failed: ${upstream.status}` });
+    }
+    const contentType = upstream.headers.get("content-type") || "image/jpeg";
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.set("Content-Type", contentType);
+    res.set("Cache-Control", "public, max-age=3600");
+    res.set("Content-Length", String(buf.length));
+    res.send(buf);
+  } catch (err) {
+    console.error("[cover-proxy] error:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
 // ================== PROTECTED ROUTES MIDDLEWARE ==================
 app.use(authenticate, updateLastActive);
 
@@ -9679,6 +9714,7 @@ app.post(
     }
   }
 );
+
 
 console.log("✅ Mass Program Booklet API routes loaded");
 // DELETE mass program (admin/choir moderator only)
