@@ -1958,6 +1958,11 @@ app.use("/api/users", usersRoutes);
 const songNotesRoutes = require("./routes/songNotes");
 app.use("/api", songNotesRoutes);
 
+//user add 
+const songLyricsRoutes = require("./routes/songLyricsRoutes");
+app.use("/api", songLyricsRoutes);
+console.log("✅ Song lyrics routes loaded");
+
 //executive certs
 const certificateRoutes = require('./routes/certificates');
 app.use('/api/certificates', certificateRoutes);
