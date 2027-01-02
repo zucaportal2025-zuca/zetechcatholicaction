@@ -1,16 +1,34 @@
 const { resolveIdentity, completeLinking, gateMessage, isLinking, cancelLinking } = require('./identity');
 const { getMemory, saveMemory, clearMemory } = require('./memory');
-const { buildDMPrompt, chooseModel, getModelCandidates } = require('./prompt');
+const { buildDMPrompt, chooseModel, getModelCandidates, classifyIntent } = require('./prompt');
 const { runPersonalTool } = require('./tools');
 const { chatWithGroq } = require('../deepseek/deepseekClient');
-const { orgpolicy } = require('googleapis/build/src/apis/orgpolicy');
 
+// ---------------------------------------------------------------------------
+// Intent gate for forced tools.
+// A tool fires ONLY on a retrieval request:
+//   retrieval verb + data topic, AND not a document/planning task.
+// ---------------------------------------------------------------------------
+const RETRIEVE_RE = /\b(show|send|give|get|fetch|download|check|view|see|open|display|what('s| is| are)|how much|how many|report|list|summar(y|ise)|status)\b/i;
+const DOC_TASK_RE  = /\b(agenda|draft|write|prepare|plan|timetable|schedule|announcement|message|document|edit|revise|compose|meeting\s+agenda|help\s+me|i\s+need\s+(the\s+)?agenda)\b/i;
+
+function isRetrievalRequest(t) {
+  return RETRIEVE_RE.test(t) && !DOC_TASK_RE.test(t);
+}
 
 function detectForcedTool(text) {
-  const t = String(text || '').toLowerCase();
+  const t = String(text || '').trim();
 
-  // Match treasury/treasurer and common typos: teasury, treasry, treasur, tresury, etc.
-  const TREAS = '(?:treasu?r(?:er|y)?|teasu?r(?:er|y)?|tresu?r(?:er|y)?)';
+  const NAV_INTENT = /\b(where\s+(can|do|is|to)|how\s+do\s+i\s+(see|check|find|get\s+to)|where\s+in\s+the\s+portal|which\s+page|what\s+page|portal\s+url|link\s+to)\b/i;
+  if (NAV_INTENT.test(t)) return null;
+
+  // Never force a data tool on a document/planning task.
+  if (DOC_TASK_RE.test(t) && !/\b(report|pdf|booklet|statement)\b/i.test(t)) {
+    return null;
+  }
+
+  // --- Treasury (already requires a report/summary/statement/pdf noun) ---
+  const TREAS = '(?:teasu?r(?:er|y)?|tresu?r(?:er|y)?|treasu?r(?:er|y)?)';
   const treasuryMatch =
     text.match(new RegExp(`(?:send|give|show|download|get|fetch)?\\s*(?:me\\s+)?(?:the\\s+)?(?:my\\s+)?${TREAS}\\s+(?:report|summary|statement|pdf)(?:\\s+(?:for|of)?\\s*(.+))?`, 'i')) ||
     text.match(new RegExp(`${TREAS}\\s+(?:report|summary|statement|pdf)(?:\\s+(?:for|of)?\\s*(.+))?`, 'i'));
@@ -19,207 +37,86 @@ function detectForcedTool(text) {
     return { name: 'getTreasuryReport', args: sem ? { semester: sem } : {} };
   }
 
-  const looksLikeReport =
-    /\b(semester|attendance)\b/i.test(t) &&
-    /\b(report|pdf|certificate|card)\b/i.test(t) &&
-    !/treas|teas|tres/i.test(t); // never let a treasury-shaped message fall through to the attendance report
+  // --- Attendance / semester report: require a retrieval verb + explicit ask ---
+  const reportNoun = /\b(report|pdf|certificate|card|statement)\b/i.test(t);
 
-  const asksForAttendance =
-    /\b(attendance|attend|nilikuwa|nimekuja)\b/i.test(t);
+  const firstPerson = /\b(my|mine|me|i)\b/i.test(t);
+  const directAsk = /\b(show|send|give|get|fetch|download|check|view|see|display)\s+(me\b|the\b|my\b)/i.test(t);
 
-  const onlySemesterName =
-    !looksLikeReport &&
-    !asksForAttendance &&
-    /^(?:send|give|get|show|download|fetch|for)?\s*(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)[\s\-–—]*(january|february|march|april|may|june|july|august|september|october|november|december)?(?:\s+\d{4})?(?:\s+semester)?(?:\s+(?:report|pdf|card))?$/i.test(t.trim());
+  const attendanceAsk =
+    /\b(attendance|attend)\b/i.test(t) &&
+    (reportNoun || (RETRIEVE_RE.test(t) && (firstPerson || directAsk)));
 
-  if (looksLikeReport || asksForAttendance || onlySemesterName) {
-    let sem = null;
+  const semesterReportAsk =
+    /\bsemester\b/i.test(t) && reportNoun && RETRIEVE_RE.test(t) && (firstPerson || directAsk);
 
-    if (onlySemesterName) {
-      sem = t
-        .replace(/^(?:send|give|get|show|download|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?/i, '')
-        .replace(/^for\s+/i, '')
-        .trim();
-    }
-
-    if (!sem) {
-      const beforeMatch = text.match(
-        /^(?:my\s+)?(.+?)\s+(?:semester\s+)?(?:report|pdf|certificate|card|attendance)\s*$/i
-      );
-      if (beforeMatch) {
-        sem = beforeMatch[1]
-          .replace(/^(?:send|give|get|show|download|fetch)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?/i, '')
-          .trim();
-      }
-    }
-
-    if (!sem) {
-      const forMatch = text.match(
-        /\b(?:report|pdf|certificate|card|attendance|semester)\b[\s\S]*?\b(?:for|of|from|in)\b\s+(.+)$/i
-      );
-      if (forMatch) sem = forMatch[1];
-    }
-
-    if (!sem) {
-      const afterMatch = text.match(
-        /\b(?:report|pdf|certificate|card|attendance)\b\s+(.+)$/i
-      );
-      if (afterMatch) sem = afterMatch[1];
-    }
-
-    if (sem) {
-      sem = sem
-        .replace(/["'*]/g, '')
-        .replace(/\b(report|pdf|card|certificate|please|now|semester)\b/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-
-    if (sem && /^(attendance|report|pdf|card|certificate|semester|my attendance|my report)$/i.test(sem.trim())) {
-      sem = null;
-    }
-
-    if (sem && sem.length > 1 && !/^(report|pdf|card|certificate)$/i.test(sem)) {
-      return { name: 'getSemesterReport', args: { semester: sem } };
-    }
-    return { name: 'getSemesterReport', args: {} };
+  if (attendanceAsk || semesterReportAsk) {
+    // Only accept a real month range or YYYY as the semester — never a stray word.
+    const semMatch = t.match(
+      /\b((?:january|february|march|april|may|june|july|august|september|october|november|december)[\s\-–—]*(?:(?:january|february|march|april|may|june|july|august|september|october|november|december))?(?:\s+\d{4})?(?:\s+semester)?)\b/i
+    );
+    const sem = semMatch ? semMatch[1].trim() : null;
+    return { name: 'getSemesterReport', args: sem ? { semester: sem } : {} };
   }
 
-  if (/\breport\s+(card|certificate)\b/i.test(t)) {
-    return { name: 'getSemesterReport', args: {} };
-  }
+  // --- Everything below only fires on a clear retrieval request ---
+  if (!isRetrievalRequest(t)) return null;
 
-  // Booklet request — checked first because it's specific
+  // Mass booklet / program
   const bookletMatch = text.match(/(?:send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?booklet(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
-  // Also match "mass program for X" — no "booklet" word needed
-const massProgramMatch = text.match(/(?:i\s+want|send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?program(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
-if (massProgramMatch) {
-  const query = (massProgramMatch[1] || '').trim().replace(/\*+/g, '').trim();
-  if (query && query.length > 2) {
-    return { name: 'sendMassBooklet', args: { query } };
-  }
-}
-
-// Also match "I want mass program for X" (without leading "send")
-const massProgramWantMatch = text.match(/(?:i\s+want|need)\s+(?:the\s+)?(?:mass\s+)?program\s+(?:for|of|on)\s+["']?(.+?)["']?$/i);
-if (massProgramWantMatch) {
-  const query = (massProgramWantMatch[1] || '').trim().replace(/\*+/g, '').trim();
-  if (query && query.length > 2) {
-    return { name: 'sendMassBooklet', args: { query } };
-  }
-}
   if (bookletMatch) {
     const query = (bookletMatch[1] || '').trim().replace(/\*+/g, '').trim();
-    if (query && query.length > 2) {
-      return { name: 'sendMassBooklet', args: { query } };
-    }
-    return { name: 'getPastMasses', args: {} };
+    return query && query.length > 2
+      ? { name: 'sendMassBooklet', args: { query } }
+      : { name: 'getPastMasses', args: {} };
   }
 
-  // Also catch "booklet for X" without the leading "send/get"
-  const bookletFor = text.match(/booklet\s+(?:for|of|on)\s+["']?(.+?)["']?$/i);
-  if (bookletFor) {
-    const query = (bookletFor[1] || '').trim().replace(/\*+/g, '').trim();
-    if (query && query.length > 2) {
-      return { name: 'sendMassBooklet', args: { query } };
-    }
+  const massProgramMatch = text.match(/(?:send|give|show|get)\s+(?:me\s+)?(?:the\s+)?(?:mass\s+)?program(?:\s+(?:for|of|on)?\s*["']?(.+?)["']?\s*(?:mass|program)?)?$/i);
+  if (massProgramMatch) {
+    const query = (massProgramMatch[1] || '').trim().replace(/\*+/g, '').trim();
+    if (query && query.length > 2) return { name: 'sendMassBooklet', args: { query } };
   }
 
-
-  // Minutes — with title extraction
-  const minutesMatch = text.match(/(?:open\s+)?minutes?\s+(?:for|of|about)\s+["']?(.+?)["']?$/i);
+  const minutesMatch = text.match(/(?:open|show|send|get)\s+(?:the\s+)?minutes?\s+(?:for|of|about)\s+["']?(.+?)["']?$/i);
   if (minutesMatch) {
-    const titleQuery = minutesMatch[1].trim().replace(/\*+/g, '').trim();
-    return { name: 'getMyMinutes', args: { title: titleQuery } };
+    return { name: 'getMyMinutes', args: { title: minutesMatch[1].trim().replace(/\*+/g, '') } };
   }
-  if (/\bminutes?\b/i.test(t) || /\bmeeting\s+(notes?|records?)\b/i.test(t)) {
+  if (/\bminutes?\b/i.test(t) && RETRIEVE_RE.test(t)) {
     return { name: 'getMyMinutes', args: {} };
   }
 
-  // Attendance (Now triggers the PDF generator)
-  if (/\battend|mass(es)?\s+(did|i|have)|check\s*-?\s*in|nilikuwa|nimekuja\b/.test(t)) {
-    return { name: 'getSemesterReport', args: {} };
-  }
+  if (/\bcontribution|pledge|nimelipa|payment\b/i.test(t)) return { name: 'getMyContributions', args: {} };
+  if (/\b(profile|who\s+am\s+i|my\s+(details|info|account))\b/i.test(t)) return { name: 'getMyProfile', args: {} };
+  if (/\b(task|action\s+item|assigned)\b/i.test(t)) return { name: 'getMyTasks', args: {} };
 
-  // Contributions / pledges / payments
-  if (/\bcontribution|pledge|nimelipa|payment|paid\b/.test(t)) {
-    return { name: 'getMyContributions', args: {} };
-  }
-
-  // Profile / who am I
-  if (/\b(profile|who\s+am\s+i|my\s+(details|info|account))\b/.test(t)) {
-    return { name: 'getMyProfile', args: {} };
-  }
-
-  // My tasks
-  if (/\b(task|action\s+item|assigned)\b/.test(t)) {
-    return { name: 'getMyTasks', args: {} };
-  }
-
-    // Past masses
-  if (/\b(past|previous|old|earlier)\s+(mass|masses|program|programs?)\b/i.test(t) ||
+  if (/\b(past|previous|old|earlier)\s+(mass|masses|program)\b/i.test(t) ||
       /\b(mass|masses|program)\s+(past|previous)\b/i.test(t)) {
     return { name: 'getPastMasses', args: {} };
   }
 
-  // Open specific mass program
   const massMatch = text.match(/(?:open|show)\s+(?:the\s+)?(?:mass\s+)?(?:program\s+)?(?:for|on|of)?\s*["']?(.+?)["']?\s*(?:mass|program)?$/i);
-  if (massMatch && /\bmass|program\b/i.test(text)) {
+  if (massMatch && /\bmass|program\b/i.test(t)) {
     return { name: 'getMassProgram', args: { query: massMatch[1].trim().replace(/\*+/g, '') } };
   }
 
-  // Semester
-  if (/\bsemester|registration\b/.test(t)) {
-    return { name: 'getMySemesterStatus', args: {} };
-  }
+  if (/\bsemester|registration\b/i.test(t)) return { name: 'getMySemesterStatus', args: {} };
+  if (/\bnotification|unread\b/i.test(t)) return { name: 'getMyNotificationCount', args: {} };
+  if (/\b(upcoming|next)\s+(mass|event|meeting|program)\b/i.test(t)) return { name: 'getUpcomingMasses', args: {} };
+  if (/\b(today'?s?\s+readings?|mass\s+readings?)\b/i.test(t)) return { name: 'getTodayReadings', args: {} };
+  if (/\bannouncement/i.test(t)) return { name: 'getAnnouncements', args: { limit: 5 } };
 
-  // Notifications
-  if (/\bnotification|unread\b/.test(t)) {
-    return { name: 'getMyNotificationCount', args: {} };
-  }
-
-  // Upcoming masses / events
-  if (/\b(upcoming|next)\s+(mass|event|meeting|program)\b/.test(t)) {
-    return { name: 'getUpcomingMasses', args: {} };
-  }
-
-  // Today's readings
-  if (/\b(today'?s?\s+readings?|mass\s+readings?)\b/.test(t)) {
-    return { name: 'getTodayReadings', args: {} };
-  }
-
-  // Announcements
-  if (/\bannouncement/.test(t)) {
-    return { name: 'getAnnouncements', args: { limit: 5 } };
-  }
-
-   // Hymn lyrics — support BOTH "lyrics for X" and "X lyrics"
   const hymnMatch =
     t.match(/lyrics?\s+(?:for|of)?\s*["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?/i) ||
     t.match(/^["']?([a-z0-9\u00C0-\u024F\s]{3,60})["']?\s+lyrics?$/i);
-  if (hymnMatch) {
-    return { name: 'getHymnLyrics', args: { query: hymnMatch[1].trim() } };
-  }
+  if (hymnMatch) return { name: 'getHymnLyrics', args: { query: hymnMatch[1].trim() } };
 
-  // Hymn search
-  if (/\b(search\s+hymns?|find\s+hymn)\b/.test(t)) {
+  if (/\b(search\s+hymns?|find\s+hymn)\b/i.test(t)) {
     return { name: 'searchHymns', args: { query: text.replace(/.*(?:search|find)\s+hymns?\s*/i, '').trim() } };
   }
 
-  // Jumuia
-  if (/\bmy\s+jumuia|which\s+jumuia\b/.test(t)) {
-    return { name: 'getMyJumuia', args: {} };
-  }
-
-  // Executive team
-  if (/\bexecutive\s+team|who\s+is\s+the\s+(chair|secretary|treasurer)\b/.test(t)) {
-    return { name: 'getExecutiveTeam', args: {} };
-  }
-
-  // Birthday
-  if (/\bbirthday\b/.test(t)) {
-    return { name: 'getMyBirthdayStatus', args: {} };
-  }
+  if (/\bmy\s+jumuia|which\s+jumuia\b/i.test(t)) return { name: 'getMyJumuia', args: {} };
+  if (/\bexecutive\s+team|who\s+is\s+the\s+(chair|secretary|treasurer)\b/i.test(t)) return { name: 'getExecutiveTeam', args: {} };
+  if (/\bbirthday\b/i.test(t)) return { name: 'getMyBirthdayStatus', args: {} };
 
   return null;
 }
@@ -280,12 +177,56 @@ function wantsPrivateData(text) {
   );
 }
 
-async function safeSend(bot, to, message) {
+// ---------------------------------------------------------------------------
+// WhatsApp send helpers with quoted-reply support.
+// `quotedMsg` is the original incoming message (msg) from Baileys; passing it
+// makes the sent message show "Replying to …" on the client.
+// ---------------------------------------------------------------------------
+function normalizeQuoted(quotedMsg) {
+  if (!quotedMsg || !quotedMsg.key) return null;
+  // Baileys needs both key and message for the quote to render.
+  if (!quotedMsg.message && !quotedMsg.msg) return null;
+  return quotedMsg;
+}
+
+async function safeSend(bot, to, message, quotedMsg = null) {
   if (!message || !message.trim()) return;
   try {
-    await bot.sendToUser(to, message);
+    const quoted = normalizeQuoted(quotedMsg);
+    if (quoted && typeof bot.sendMessage === 'function') {
+      await bot.sendMessage(to, { text: message }, { quoted });
+    } else if (quoted && bot.sock?.sendMessage) {
+      await bot.sock.sendMessage(to, { text: message }, { quoted });
+    } else {
+      await bot.sendToUser(to, message);
+    }
   } catch (err) {
     console.error('[personal] send failed:', err.message);
+  }
+}
+
+async function safeSendDocument(bot, to, doc, caption, quotedMsg = null) {
+  try {
+    const quoted = normalizeQuoted(quotedMsg);
+    if (quoted && typeof bot.sendDocument === 'function') {
+      await bot.sendDocument(to, doc.buffer, doc.fileName, doc.mimetype, caption, { quoted });
+    } else if (quoted && bot.sock?.sendMessage) {
+      await bot.sock.sendMessage(
+        to,
+        {
+          document: doc.buffer,
+          fileName: doc.fileName,
+          mimetype: doc.mimetype,
+          caption
+        },
+        { quoted }
+      );
+    } else {
+      await bot.sendDocumentToUser(to, doc.buffer, doc.fileName, doc.mimetype, caption);
+    }
+  } catch (err) {
+    console.error('[personal] document send failed:', err.message);
+    throw err;
   }
 }
 
@@ -328,26 +269,28 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     await safeTyping(bot, from);
 
     const identity = await resolveIdentity(sender, msg?.pushName, bot.sock);
+    const chatKey = identity.phone || String(from).split('@')[0];
 
     if (identity.state === 'awaiting_membership') {
       const reply = await completeLinking(identity, text);
-      clearMemory(from);
-      return safeSend(bot, from, reply);
+      clearMemory(chatKey);
+      return safeSend(bot, from, reply, msg);
     }
 
     if (!identity.linked) {
       const trimmed = String(text || '').trim();
-      if (!trimmed) return safeSend(bot, from, gateMessage());
+      if (!trimmed) return safeSend(bot, from, gateMessage(), msg);
       const looksLikeMembership = /^[A-Z0-9#\-\s]{3,20}$/i.test(trimmed) && /\d/.test(trimmed);
       if (looksLikeMembership) {
         const reply = await completeLinking(identity, trimmed);
-        return safeSend(bot, from, reply);
+        return safeSend(bot, from, reply, msg);
       }
-      return safeSend(bot, from, gateMessage());
+      return safeSend(bot, from, gateMessage(), msg);
     }
 
-    const history = await getMemory(from);
+    const history = await getMemory(chatKey);
     const mode = chooseModel(identity, text, history);
+    const intent = classifyIntent(text);
 
     const userContext = {
       source: 'whatsapp_dm',
@@ -357,18 +300,18 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
       pushName: identity.pushName
     };
 
-    const forced = detectForcedTool(rawText);
+    // Only run the forced-tool shortcut for messages that are NOT document tasks.
+    const forced = intent === 'document_task' ? null : detectForcedTool(rawText);
 
     if (forced) {
       console.log('[personal] forced tool:', forced.name, forced.args);
 
-      // Tell the user we're working on it if this is a slow report tool
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       let followUpTimer = null;
       if (slowTools.includes(forced.name)) {
-        await safeSend(bot, from, 'Okay, chill kidogo i Work on in right now. This can take less than a minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on in right now. This can take less than a minute.', msg);
         followUpTimer = setTimeout(() => {
-          safeSend(bot, from, 'I am still working on it not long now.').catch(() => {});
+          safeSend(bot, from, 'I am still working on it not long now.', msg).catch(() => {});
         }, 45000);
       }
 
@@ -380,12 +323,11 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
         console.log('[personal] sending document:', doc.fileName, doc.mimetype, doc.buffer?.length);
         const caption = toolResult.message || 'Here is your document.';
         try {
-          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
+          await safeSendDocument(bot, from, doc, caption, msg);
         } catch (err) {
-          console.error('[personal] document send failed:', err.message);
-          return safeSend(bot, from, 'Could not send that file right now. Please try again.');
+          return safeSend(bot, from, 'Could not send that file right now. Please try again.', msg);
         }
-        await saveMemory(from, text, caption);
+        await saveMemory(chatKey, text, caption);
         return;
       }
 
@@ -394,15 +336,15 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
         forcedReply = 'I could not find that information. Please check the portal for details.';
       }
       forcedReply = cleanReply(forcedReply);
-      await saveMemory(from, text, forcedReply);
-      return safeSend(bot, from, forcedReply);
+      await saveMemory(chatKey, text, forcedReply);
+      return safeSend(bot, from, forcedReply, msg);
     }
 
     const messages = buildDMPrompt(identity, history, text);
 
     let ai = await callAI(messages, userContext, mode);
     if (!ai) {
-      return safeSend(bot, from, 'I could not process that right now. Please try again in a moment.');
+      return safeSend(bot, from, 'I could not process that right now. Please try again in a moment.', msg);
     }
 
     let reply = ai.content || '';
@@ -410,7 +352,7 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     if (ai.action?.name) {
       const slowTools = ['getTreasuryReport', 'getSemesterReport', 'sendMassBooklet'];
       if (slowTools.includes(ai.action.name)) {
-        await safeSend(bot, from, 'Okay, chill kidogo i Work on it right now. This can take less than a minute.');
+        await safeSend(bot, from, 'Okay, chill kidogo i Work on it right now. This can take less than a minute.', msg);
       }
 
       const toolResult = await runPersonalTool(ai.action.name, ai.action.arguments || {}, identity);
@@ -420,12 +362,11 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
         console.log('[personal] sending document:', doc.fileName, doc.mimetype, doc.buffer?.length);
         const caption = toolResult.message || 'Here is your document.';
         try {
-          await bot.sendDocumentToUser(from, doc.buffer, doc.fileName, doc.mimetype, caption);
+          await safeSendDocument(bot, from, doc, caption, msg);
         } catch (err) {
-          console.error('[personal] document send failed:', err.message);
-          return safeSend(bot, from, 'Could not send that file right now. Please try again.');
+          return safeSend(bot, from, 'Could not send that file right now. Please try again.', msg);
         }
-        await saveMemory(from, text, caption);
+        await saveMemory(chatKey, text, caption);
         return;
       } else if (toolResult?.message) {
         const followUp = [
@@ -447,13 +388,13 @@ async function handlePersonalDM(bot, from, text, msg, sender) {
     }
 
     reply = cleanReply(reply);
-    await saveMemory(from, text, reply);
-    await safeSend(bot, from, reply);
+    await saveMemory(chatKey, text, reply);
+    await safeSend(bot, from, reply, msg);
 
   } catch (err) {
     console.error('[personal] handler error:', err.message);
     try {
-      await safeSend(bot, from, 'Something went wrong. Please try again.');
+      await safeSend(bot, from, 'Something went wrong. Please try again.', msg);
     } catch (_) {}
   }
 }
@@ -469,4 +410,11 @@ async function handleLinkingCancel(sender, sock) {
   return false;
 }
 
-module.exports = { handlePersonalDM, handleLinkingCancel, detectForcedTool };
+module.exports = {
+  handlePersonalDM,
+  handleLinkingCancel,
+  detectForcedTool,
+  isRetrievalRequest,
+  safeSend,
+  safeSendDocument
+};

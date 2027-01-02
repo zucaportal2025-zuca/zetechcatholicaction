@@ -48,75 +48,51 @@ getSystemGraph();
 function queryGraph(query) {
   const graph = getSystemGraph();
   if (!graph || !graph.loaded) return null;
-  
+
   const backendNodes = graph.backend?.nodes || [];
   const frontendNodes = graph.frontend?.nodes || [];
-  
-  // Extract keywords from query
-  const keywords = query.toLowerCase().split(' ');
-  const results = {
-    backend: [],
-    frontend: [],
-    models: [],
-    routes: []
+
+  const STOP_WORDS = new Set([
+    'the','is','are','was','were','where','what','when','how','why','who','which',
+    'a','an','of','in','on','at','to','for','by','with','from','this','that','these','those',
+    'it','its','be','been','being','am','do','does','did','have','has','had',
+    'can','could','will','would','should','may','might','must',
+    'and','or','but','if','then','else','so','as',
+    'defined','define','located','find','show','tell','me','my','i','you','your','we','our','they','their'
+  ]);
+
+  const keywords = String(query || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 2 && !STOP_WORDS.has(w));
+
+  if (!keywords.length) return null;
+
+  const score = (nodeId) => {
+    const id = String(nodeId || '').toLowerCase();
+    let s = 0;
+    for (const k of keywords) if (id.includes(k)) s++;
+    return s;
   };
-  
-  // Search backend nodes
-  for (const node of backendNodes) {
-    if (!node.id) continue;
-    const nodeLower = node.id.toLowerCase();
-    for (const keyword of keywords) {
-      if (keyword.length > 2 && nodeLower.includes(keyword)) {
-        results.backend.push(node.id);
-        break;
-      }
-    }
-  }
-  
-  // Search frontend nodes
-  for (const node of frontendNodes) {
-    if (!node.id) continue;
-    const nodeLower = node.id.toLowerCase();
-    for (const keyword of keywords) {
-      if (keyword.length > 2 && nodeLower.includes(keyword)) {
-        results.frontend.push(node.id);
-        break;
-      }
-    }
-  }
-  
-  // Find models (Prisma models from the graph)
-  const modelNodes = backendNodes.filter(n => 
-    n.id && n.id.match(/model|schema|prisma/i)
-  );
-  
-  for (const node of modelNodes) {
-    if (!node.id) continue;
-    const nodeLower = node.id.toLowerCase();
-    for (const keyword of keywords) {
-      if (keyword.length > 2 && nodeLower.includes(keyword)) {
-        results.models.push(node.id);
-        break;
-      }
-    }
-  }
-  
-  // Find routes
-  const routeNodes = backendNodes.filter(n => 
-    n.id && n.id.match(/routes?|controller/i)
-  );
-  
-  for (const node of routeNodes) {
-    if (!node.id) continue;
-    const nodeLower = node.id.toLowerCase();
-    for (const keyword of keywords) {
-      if (keyword.length > 2 && nodeLower.includes(keyword)) {
-        results.routes.push(node.id);
-        break;
-      }
-    }
-  }
-  
+
+  const rank = (nodes, minScore = 1) =>
+    nodes
+      .map(n => ({ id: n.id, score: score(n.id) }))
+      .filter(x => x.score >= minScore)
+      .sort((a, b) => b.score - a.score);
+
+  const results = { backend: [], frontend: [], models: [], routes: [] };
+
+  const routeNodes = backendNodes.filter(n => n.id && /routes?|controller/i.test(n.id));
+  results.routes = rank(routeNodes).slice(0, 10).map(x => x.id);
+
+  const modelNodes = backendNodes.filter(n => n.id && /model|schema|prisma/i.test(n.id));
+  results.models = rank(modelNodes).slice(0, 10).map(x => x.id);
+
+  results.backend = rank(backendNodes).slice(0, 10).map(x => x.id);
+  results.frontend = rank(frontendNodes).slice(0, 10).map(x => x.id);
+
   return results;
 }
 
@@ -125,29 +101,31 @@ function queryGraph(query) {
 function buildKnowledgeFromQuery(query) {
   const results = queryGraph(query);
   if (!results) return null;
-  
+
+  const pretty = (s) => String(s || '').replace(/_/g, '/');
+
   let knowledge = '';
-  
+
   if (results.routes.length > 0) {
-    knowledge += `\n**Routes found:**\n${results.routes.slice(0, 10).map(r => `- ${r}`).join('\n')}`;
+    knowledge += `\n**Routes found:**\n${results.routes.slice(0, 10).map(r => `- ${pretty(r)}`).join('\n')}`;
   }
-  
+
   if (results.models.length > 0) {
-    knowledge += `\n\n**Models found:**\n${results.models.slice(0, 10).map(m => `- ${m}`).join('\n')}`;
+    knowledge += `\n\n**Models found:**\n${results.models.slice(0, 10).map(m => `- ${pretty(m)}`).join('\n')}`;
   }
-  
+
   if (results.backend.length > 0) {
-    knowledge += `\n\n**Backend files:**\n${results.backend.slice(0, 10).map(f => `- ${f}`).join('\n')}`;
+    knowledge += `\n\n**Backend files:**\n${results.backend.slice(0, 10).map(f => `- ${pretty(f)}`).join('\n')}`;
   }
-  
+
   if (results.frontend.length > 0) {
-    knowledge += `\n\n**Frontend files:**\n${results.frontend.slice(0, 10).map(f => `- ${f}`).join('\n')}`;
+    knowledge += `\n\n**Frontend files:**\n${results.frontend.slice(0, 10).map(f => `- ${pretty(f)}`).join('\n')}`;
   }
-  
+
   if (!knowledge) {
-    knowledge = "No matches found in the codebase for your question.";
+    knowledge = 'No matches found in the codebase for your question.';
   }
-  
+
   return knowledge;
 }
 
@@ -689,7 +667,21 @@ function buildSystemPrompt(userContext) {
   
   // Detect vibe
   const vibe = detectConversationVibe(conversationHistory, query || '');
-  
+
+  const looksLikeCodebaseQuestion = /\b(route|routes|endpoint|api|model|schema|prisma|controller|file|code|function|component|page|url|where\s+is|how\s+does|which\s+file)\b/i.test(query || '');
+  const graphKnowledge = looksLikeCodebaseQuestion
+    ? (buildKnowledgeFromQuery(query || '') || '')
+    : '';
+  const graphBlock = graphKnowledge
+    ? `\n## 📚 CODEBASE KNOWLEDGE (from graph)\n` +
+      `This section comes from the actual ZUCA codebase graph. It lists real routes, models, and files matched to the user's question.\n` +
+      `When CODEBASE KNOWLEDGE is present, you MUST answer using it: cite the real file/model names and paths shown below. Do NOT invent filenames. Do NOT answer from general knowledge when the graph gave you specifics.\n\n` +
+      `${graphKnowledge}\n`
+    : '';
+   console.log('[graph] codebaseQ:', looksLikeCodebaseQuestion, '| knowledgeLen:', (graphKnowledge || '').length, '| blockLen:', graphBlock.length);
+     if (graphKnowledge) console.log('[graph] content:', graphKnowledge.slice(0, 800));
+
+
   const { hasJoke, isQuestion, isCommand, isGreeting, isEventQuestion, isAttendanceQuestion, isForceEvent, isForceAnnouncement } = vibe;
   
   // Build personality based on vibe
@@ -909,7 +901,9 @@ For "check me in":
   }
 
   return `
-You are **ZUCA AI** - the vibe-matching assistant for Zetech University Catholic Action. Be warm, fun, and natural.
+You are **ZUCA AI** - the vibe-matching assistant for Zetech Catholic Action. Be warm, fun, and natural.
+
+${graphBlock}
 
 ${forceEventInstruction}
 ${forceAnnouncementInstruction}
@@ -1246,6 +1240,7 @@ You: "Hey @Momma💫🥰! That's beautiful! 💖"
 - **NEVER make up events, dates, times, or announcements** - use the actions to fetch from database
 - **Say "No events found" or "No announcements found" ONLY after the action returns no data**
 - **NEVER say "I processed your request" - this is meaningless to users!**
+    
 `;
 }
 

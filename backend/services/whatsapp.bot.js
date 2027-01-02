@@ -1122,7 +1122,7 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
   }
 }
 
-    async sendToUser(phoneNumber, message) {
+    async sendToUser(phoneNumber, message, options = {}) {
     if (!this.sock || !this.isConnected) {
       throw new Error('Bot is not connected to WhatsApp');
     }
@@ -1130,10 +1130,10 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     try {
       let jid;
       // Check if we are sending to an @lid directly
-      if (phoneNumber.includes('@lid')) {
+      if (String(phoneNumber).includes('@lid')) {
         jid = phoneNumber;
       } else {
-        let cleanNumber = phoneNumber.replace(/[^0-9]/g, '');
+        let cleanNumber = String(phoneNumber).replace(/[^0-9]/g, '');
         
         if (cleanNumber.startsWith('0')) {
           cleanNumber = '254' + cleanNumber.substring(1);
@@ -1146,8 +1146,14 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
         jid = `${cleanNumber}@s.whatsapp.net`;
       }
 
-      const result = await this.sock.sendMessage(jid, { text: message });
-      console.log(`✅ Message sent to ${jid}`);
+      // Pass quoted through to Baileys when present
+      const sendOptions = {};
+      if (options && options.quoted && options.quoted.key) {
+        sendOptions.quoted = options.quoted;
+      }
+
+      const result = await this.sock.sendMessage(jid, { text: message }, sendOptions);
+      console.log(`✅ Message sent to ${jid}${sendOptions.quoted ? ' (quoted)' : ''}`);
       
       if (result && result.key && result.key.id) {
         await prisma.whatsAppMessage.create({
@@ -1253,7 +1259,7 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     return result;
   }
 
-    async sendDocumentToUser(phoneOrJid, buffer, fileName = 'document.pdf', mimetype = 'application/pdf', caption = null) {
+    async sendDocumentToUser(phoneOrJid, buffer, fileName = 'document.pdf', mimetype = 'application/pdf', caption = null, options = {}) {
     if (!this.sock || !this.isConnected) {
       throw new Error('Bot is not connected to WhatsApp');
     }
@@ -1274,9 +1280,15 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
     };
     if (caption) payload.caption = caption;
 
-    const result = await this.sock.sendMessage(jid, payload);
+    // Pass quoted through to Baileys when present
+    const sendOptions = {};
+    if (options && options.quoted && options.quoted.key) {
+      sendOptions.quoted = options.quoted;
+    }
 
-    console.log(`Document sent to ${jid}: ${fileName}`);
+    const result = await this.sock.sendMessage(jid, payload, sendOptions);
+
+    console.log(`Document sent to ${jid}: ${fileName}${sendOptions.quoted ? ' (quoted)' : ''}`);
 
     if (result && result.key && result.key.id) {
       try {
@@ -1434,16 +1446,18 @@ async sendToSpecificGroup(groupId, message, quoted = null, mentionedJids = []) {
         profilePicUrl = await this.getProfilePicture(sender);
       } catch (e) {}
 
-      await prisma.chatHistory.create({
-        data: {
-          chatId: from,
-          senderName: resolvedName,
-          senderJid: sender,
-          text: text,
-          isFromMe: false,
-          profilePic: profilePicUrl 
-        }
-      });
+      if (from.endsWith('@g.us')) {
+        await prisma.chatHistory.create({
+          data: {
+            chatId: from,
+            senderName: resolvedName,
+            senderJid: sender,
+            text: text,
+            isFromMe: false,
+            profilePic: profilePicUrl
+          }
+        });
+      }
       
       if (global.io) {
         global.io.emit('new_whatsapp_message', {
